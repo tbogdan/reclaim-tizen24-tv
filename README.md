@@ -41,7 +41,11 @@ A one-command kit that patches what is still patchable on the TV:
 - fixes the **Apps panel** so it opens directly on My Apps with the preinstalled apps visible
 - adds the **certificate trust** needed to install self-signed `.wgt` packages on Tizen 2.4 (the
   Tizen Studio roots plus the kit's own root certificates, used to sign the apps locally)
-- adds the current **CA certificates** (add-only; the old ones stay)
+- updates the **CA stores (OS + browser/web engine)** with the current root certificates — add-only, the
+  old ones stay. Without this, sites and apps whose TLS chains use newer/rotated roots fail with
+  certificate errors; the update covers the OS bundle (`/opt/share/ca-certificates/ca-certificate.crt`),
+  the CApath directory (`/opt/etc/ssl/certs`, symlinks) and the web-engine bundle
+  (`/usr/share/cert/ca.pem`, bind mount)
 - installs a **boot hook** that re-applies the changes at every power-on
 - suppresses the two **"Unable to connect to the Samsung server"** popups shown at boot
 - optionally installs three **apps that still work**: StremioK, Tizen 2.4 Media Player, inet-speed
@@ -119,7 +123,9 @@ blindly. Steps that are pure checks or add-only are still safe to run.
      255.255.255.0`; Linux: `sudo ip addr add 192.168.250.6/24 dev <iface>`). The TV answers SDB on
      its normal IP (`<TV_IP>:26101`) but only accepts clients whose source address equals the
      developerIP. This is why the kit ships a small relay (`tools/relay.py` / `tools/relay.ps1`): it binds
-     the outgoing connection to that address.
+     the outgoing connection to that address. If the alias is missing when the relay is needed, the
+     installer offers to add it for you (one `sudo` / Administrator command) — this is the only step
+     that ever needs elevated rights on the computer.
    - **Static route on the router.** The TV receives the connection from `192.168.250.6`, but that
      address is not in its own subnet: it sends the reply to its default gateway (the router). Unless
      the router knows where `192.168.250.0/24` lives, the reply never reaches the computer and
@@ -155,6 +161,13 @@ blindly. Steps that are pure checks or add-only are still safe to run.
 5. Network ports: TV **8001** (REST/SSAP) and **26101** (SDB).
 
 ## Requirements on the computer
+
+**No root needed on the computer.** Run `install.sh` / `install.bat` as your normal user: they only
+call `sdb`, `curl`, `tar` and Python. Everything that changes the TV runs as root **on the TV** through
+the sdb bridge (`sdbd`). The only thing that ever asks for elevated rights is the optional one-time
+`192.168.250.6` IP alias (sudo / Administrator) — the relay itself is an ordinary unprivileged process
+bound to that address (port 26199, no privileged port).
+
 
 - **`sdb`** (the Tizen Smart Development Bridge). It is **not shipped** in this repository and
   **Tizen Studio is not needed for anything else** — apps are signed by the kit's own signer
@@ -214,7 +227,7 @@ the TV; any combination works, and a skipped step touches nothing (no upload, no
 |---|---|---|---|
 | **Terms & Conditions** — “stuck on the T&C screen (error 2014506-1)?” | Only if `table_home_data_disclaimer_info` is empty: inserts the 5 disclaimer rows for the country you pick; sets vconf `db/comss/modelid`, `db/comss/countrycode`, `db/menu/smart_hub/homedatacontrol/defaultdisclaimeragree` | TV stuck on Terms & Conditions (error `2014506-1`), cannot finish Smart Hub setup | country code |
 | **Apps panel** — “loads forever / no apps / remote keys do nothing?” | Patches `/opt/down/panels/apps/src/{app.js,distribution.min.js}` (opens on My Apps, focus, keys work) and clears `widgetinfo.is_need_reset` | Broken Apps panel: endless loading, empty My Apps, dead remote keys | — |
-| **Certificate trust + CA** — “install errors: invalid certification / 118 / 120, or HTTPS failures?” | Adds the Tizen Studio roots **and** the kit's own roots (`kit_dev_root.pem`, `kit_partner_root.pem`) with their SHA-1 fingerprints to the code-signing trust store + `fingerprint_list.xml`; updates `ca-certificate.crt`, `ca.pem` and `/opt/etc/ssl/certs` (+84 symlinks, add-only) | Sideload errors (`invalid certification`, `118`/`120`), HTTPS/CA failures in apps; **required to install the optional apps** | — (mandatory if you install apps) |
+| **Certificate trust + CA** — “install errors: invalid certification / 118 / 120, or HTTPS failures?” | Adds the Tizen Studio roots **and** the kit's own roots (`kit_dev_root.pem`, `kit_partner_root.pem`) with their SHA-1 fingerprints to the code-signing trust store + `fingerprint_list.xml`; updates the OS CA bundle (`ca-certificate.crt`) and the web-engine bundle (`ca.pem`, bind mount), plus the CApath symlink dir (`/opt/etc/ssl/certs`) — add-only, old roots stay | Sideload errors (`invalid certification`, `118`/`120`); TLS/HTTPS failures in browser and apps caused by missing or expired root CAs; **required to install the optional apps** | — (mandatory if you install apps) |
 | **Startup popups** — “1–2 'cannot connect to Samsung' popups at boot?” | Suppresses the two popups (bind-mount of the patched firstscreen `DAO.js` + `distribution.min.js`) | Annoying popups on every boot | — |
 | **Boot hook** — “keep those fixes after every reboot?” | Replaces `/opt/etc/parseinfo.sh` with an awk wrapper that runs `boot-fix.sh` at boot: re-applies the mounts, deletes stale SQLite journals, stops `save_error_log` | Makes the trust / popup fixes survive reboot (bind mounts live in RAM) | offered only if trust or popup fix was chosen |
 | **App: StremioK / Tizen 2.4 Media Player / inet-speed** (one question each) | Downloads the pinned upstream `.wgt`, verifies SHA-256, signs it locally with the kit's certificate (`tools/sign-wgt.py`), installs with `wrt-installer`, registers `widgetinfo` + icon (using the TV's own DUID) | Adds a working app to My Apps | certificate trust |

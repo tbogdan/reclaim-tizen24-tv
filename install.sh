@@ -112,6 +112,24 @@ local_ips() {
   else ip -4 -o addr 2>/dev/null | awk '{print $4}' | cut -d/ -f1; fi
 }
 
+primary_ip() { # best guess for this computer's LAN IPv4 address
+  local ip="" i
+  if [ "$OS" = "Darwin" ]; then
+    for i in $(route -n get default 2>/dev/null | awk '/interface:/{print $2}') $(ifconfig -l 2>/dev/null); do
+      ip="$(ipconfig getifaddr "$i" 2>/dev/null || true)"
+      case "$ip" in [0-9]*.[0-9]*.[0-9]*.[0-9]*) echo "$ip"; return;; esac
+    done
+  else
+    ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}')"
+    case "$ip" in [0-9]*.[0-9]*.[0-9]*.[0-9]*) echo "$ip"; return;; esac
+  fi
+}
+
+default_iface() {
+  if [ "$OS" = "Darwin" ]; then route -n get default 2>/dev/null | awk '/interface:/{print $2}';
+  else ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}'; fi
+}
+
 # ---------- sdb root bridge (bash script file -> sourced via bash -c -> no UEP check on file) ----------
 RK_AWK="$TMP/rkit-run.awk"
 make_runner() {
@@ -187,11 +205,21 @@ printf '%s\n' " tv-root-kit — Samsung UE32K5502 (Tizen 2.4, 16_HAWKM_FHD)"
 printf '%s\n' " tested on: UE32K5502AKXXH / T-HKMFKDEUC-1260.1 (2026-12-27)"
 printf '%s\n' "=============================================================="
 
+if [ -z "${PC_IP:-}" ] || [ -z "${TV_IP:-}" ]; then
+  printf 'Local IPv4 addresses on this computer: %s\n' "$(local_ips | grep -v '^127\.' | tr '\n' ' ')"
+fi
+if [ -z "${PC_IP:-}" ]; then
+  DET_PC_IP="$(primary_ip || true)"
+  printf 'Computer IP (this PC, on the same LAN as the TV) [%s]: ' "${DET_PC_IP:-192.168.1.50}"
+  read -r PC_IP || true
+  [ -n "$PC_IP" ] || PC_IP="${DET_PC_IP:-192.168.1.50}"
+fi
 if [ -z "${TV_IP:-}" ]; then
   printf 'TV IP address [192.168.1.100]: '
   read -r TV_IP || true
   [ -n "$TV_IP" ] || TV_IP="192.168.1.100"
 fi
+ok "computer IP: $PC_IP ; TV IP: $TV_IP"
 
 ensure_basic_tools
 ensure_sdb
@@ -212,9 +240,12 @@ if [ "$DEVMODE" != "1" ]; then
   Developer Mode is OFF on the TV. Two ways to enable it (README.md section 3 has details):
     A) Service menu (Hyper UART) - how the test TV was enabled, works even if Apps is blocked:
        - TV in standby, remote: INFO -> MENU -> MUTE -> POWER (alt: MUTE -> 1 -> 8 -> 2 -> POWER)
-       - Control -> Sub Option -> Hyper UART = a number 1..10 (our TV: 6)
+       - Control -> Sub Option -> Hyper UART = AT-HUB 1 (our TV; the TV stores HyperUART number 6
+         -> developerIP 192.168.250.6). Other Hyper UART choices (numbers 1..10) are expected to
+         work the same way, only AT-HUB 1 / number 6 was tested
        - the TV then sets developerIP 192.168.250.<N or 6> and starts sdbd; give this computer
-         that address (e.g. 192.168.250.6) and run this script again
+         that address (e.g. 192.168.250.6), add the router static route for 192.168.250.0/24,
+         and run this script again
     B) Standard: Apps -> press 1-2-3-4-5 -> Developer Mode ON -> Host PC IP = this computer -> reboot
 EOT
   die "developerMode != 1"
@@ -229,6 +260,15 @@ HAS_DEV_IP=0
 if [ -z "$SERIAL" ]; then
   wr "direct connection failed (TV only accepts connections from Host PC IP = $DEV_IP)"
   if ! command -v python3 >/dev/null 2>&1; then ensure_python3; fi
+  if ! local_ips | grep -qx "$DEV_IP"; then
+    wr "This computer does not have the address $DEV_IP yet (the TV expects it as the source address)."
+    if ask "Add $DEV_IP to this computer now? (one-time, uses sudo to add an IP alias; the kit itself does not run as root)"; then
+      IFACE="$(default_iface || true)"
+      if [ "$OS" = "Darwin" ]; then sudo ifconfig "${IFACE:-en0}" alias "$DEV_IP" 255.255.255.0
+      else sudo ip addr add "$DEV_IP/24" dev "${IFACE:-eth0}"; fi
+      sleep 1
+    fi
+  fi
   if local_ips | grep -qx "$DEV_IP"; then
     HAS_DEV_IP=1
     if ! "$SDB" devices 2>/dev/null | grep -q "127.0.0.1:26199"; then
@@ -243,14 +283,14 @@ if [ -z "$SERIAL" ]; then
   if [ "$HAS_DEV_IP" = 1 ]; then
     wr "The relay is bound to $DEV_IP, but no connection came back."
     wr "The TV answers to $DEV_IP through its default gateway (the router). Add a static route on the router:"
-    wr "  destination 192.168.250.0/24 (or $DEV_IP/32) -> gateway = this computer's LAN IP (one of: $(local_ips | grep -vx "$DEV_IP" | tr '\n' ' '))"
+    wr "  destination 192.168.250.0/24 (or $DEV_IP/32) -> gateway = $PC_IP (this computer)"
   else
     wr "The TV expects connections whose source address equals developerIP=$DEV_IP; this computer does not have that address."
     wr "Add it: macOS: sudo ifconfig <iface> alias $DEV_IP 255.255.255.0  |  Linux: sudo ip addr add $DEV_IP/24 dev <iface>"
-    wr "and add a static route on the router: 192.168.250.0/24 (or $DEV_IP/32) -> this computer's LAN IP."
-    wr "(Or use the standard Developer Mode path: Host PC IP = this computer's LAN IP, no alias/route needed.)"
+    wr "and add a static route on the router: 192.168.250.0/24 (or $DEV_IP/32) -> $PC_IP (this computer)."
+    wr "(Or use the standard Developer Mode path: Host PC IP = $PC_IP, no alias/route needed.)"
   fi
-  die "Cannot connect via sdb. Set Developer Mode -> Host PC IP = $(local_ips | tr '\n' ' ')(any local IP of this PC), restart the TV, or check port 26101."
+  die "Cannot connect via sdb. Set Developer Mode -> Host PC IP = $PC_IP (or any local IP: $(local_ips | tr '\n' ' ')), restart the TV, or check port 26101."
 fi
 ok "sdb serial: $SERIAL"
 
@@ -287,7 +327,7 @@ fi
 if [ "$DO_TRUST" = 1 ] || [ "$DO_FS" = 1 ]; then
   ask "Keep those fixes after every reboot (boot hook in /opt/etc/parseinfo.sh)?" && DO_BOOT=1
 fi
-ask "Debloat & speedup: remove leftover test app and stop the save_error_log CPU hog?" && DO_DEBL=1
+ask "Debloat & cleanup / speedup: remove the leftover test app (if any) and stop the save_error_log CPU hog?" && DO_DEBL=1
 
 COUNTRY=""
 if [ "$DO_TC" = 1 ]; then
@@ -317,7 +357,7 @@ fi
 
 if [ "$DO_TC" = 1 ]; then say "7. Terms & Conditions (HDC DB + vconf)"; run_stage "$PAYLOAD/stages/02-tc.sh" "T&C"; fi
 if [ "$DO_PANEL" = 1 ]; then say "8. Apps panel patch"; run_stage "$PAYLOAD/stages/03-panel.sh" "panel patch"; fi
-if [ "$DO_TRUST" = 1 ]; then say "9. Certificate trust store + CA update"; run_stage "$PAYLOAD/stages/04-trust.sh" "trust store + CA"; fi
+if [ "$DO_TRUST" = 1 ]; then say "9. Certificate trust store + CA update (OS + browser CA bundles, add-only)"; run_stage "$PAYLOAD/stages/04-trust.sh" "trust store + CA"; fi
 if [ "$DO_FS" = 1 ]; then say "10. Startup popup suppression"; run_stage "$PAYLOAD/stages/05-firstscreen.sh" "firstscreen popups"; fi
 if [ "$DO_BOOT" = 1 ]; then say "11. Boot hook (persist after reboot)"; run_stage "$PAYLOAD/stages/06-boothook.sh" "boot hook"; fi
 

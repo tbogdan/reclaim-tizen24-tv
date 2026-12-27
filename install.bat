@@ -110,6 +110,10 @@ if not defined SERIAL (
     "%SDB%" connect 127.0.0.1:26199 >nul 2>&1
     "%SDB%" devices 2>nul | findstr /c:"127.0.0.1:26199" >nul
     if not errorlevel 1 set "SERIAL=127.0.0.1:26199"
+  ) else (
+    echo   ! This PC does not have the address %DEV_IP% yet ^(the TV expects it as source address^).
+    echo   ! Add it from an Administrator prompt: netsh interface ipv4 add address "Ethernet" %DEV_IP% 255.255.255.0
+    echo   ! ^(the kit itself does not need Administrator rights; only that one-time alias does^)
   )
 )
 if not defined SERIAL (

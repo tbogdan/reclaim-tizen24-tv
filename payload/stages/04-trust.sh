@@ -29,6 +29,14 @@ mkdir -p /opt/backup/tv-root-kit
 [ -f /opt/backup/tv-root-kit/ca-certificate.crt.orig ] || cp /opt/share/ca-certificates/ca-certificate.crt /opt/backup/tv-root-kit/ca-certificate.crt.orig
 [ -f /opt/backup/tv-root-kit/webappservice.db.orig ] || cp /opt/dbspace/.webappservice.db /opt/backup/tv-root-kit/webappservice.db.orig
 
+# ---- CA stores update (add-only: the old roots stay) ----
+# Why: the TV image is old; sites/apps using newer or rotated root CAs fail TLS (HTTPS errors in the
+# browser and inside apps). We add the current roots to the OS store and to the web-engine bundle.
+# Where:
+#   /opt/share/ca-certificates/ca-certificate.crt  OS/gnutls CA bundle (192 -> 276 certs)
+#   /opt/etc/ssl/certs/                            CApath dir (+84 symlinks -> /opt/certfix/ca/newcerts)
+#   /usr/share/cert/ca.pem                         web-engine bundle, bind mount (263 -> 335 certs)
+echo "CA update (add-only; old roots stay): OS bundle + CApath (/opt/etc/ssl/certs) + web-engine bundle (/usr/share/cert/ca.pem)"
 CUR_BUNDLE="$(md5of /opt/share/ca-certificates/ca-certificate.crt)"
 PAY_BUNDLE="$(md5of $P/certfix/ca-certificate.crt)"
 if [ "$PAY_BUNDLE" = "$CA_BUNDLE_NEW_MD5" ]; then
