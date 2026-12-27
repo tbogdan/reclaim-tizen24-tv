@@ -53,6 +53,22 @@ A one-command kit that patches what is still patchable on the TV:
 - checks **MD5 sums** before applying every patch, so a different firmware is left alone instead of
   being corrupted
 
+## Requirements at a glance
+
+- **TV**: the tested model and firmware — UE32K5502 (`16_HAWKM_FHD`, firmware `T-HKMFKDEUC-1260.1`,
+  Tizen 2.4). Other firmware is refused or skipped patch-by-patch by the MD5 checks.
+- **Network**: TV and computer on the same LAN; TV reachable at `http://<TV_IP>:8001/api/v2/` and on
+  port `26101` (SDB). With Hyper UART number 6: computer alias `192.168.250.6` **and** a router static
+  route `192.168.250.0/24` (or `.6/32`) → the computer's LAN IP (step 3a).
+- **Developer Mode ON** on the TV (step 3a Hyper UART or 3b Apps `12345`).
+- **Smart Security / real-time scanner OFF** on the TV (step 2).
+- **Computer**: `bash` + `curl` (macOS / Linux; Windows: `cmd` + `curl.exe` + `tar.exe` — untested);
+  `sdb` (the kit offers to download Tizen Studio CLI if missing); `python3` only for the relay and for
+  signing apps.
+- **Optional apps**: need the certificate trust step (the installer offers it automatically).
+
+Full details are in *Requirements on the TV* and *Requirements on the computer* below.
+
 ## Tested configuration
 
 | | |
@@ -178,10 +194,45 @@ TV_IP=192.168.1.100 SDB_BIN=/path/to/sdb ./install.sh
 Windows: `set TV_IP=192.168.1.100` and/or `set SDB_BIN=C:\path\to\sdb.exe` before running `install.bat`.
 
 The script asks for the TV IP, checks the model and `developerMode`, connects with `sdb`, then asks
-`y/N` for the three optional apps. It prints a verification summary at the end.
+one `y/N` question per fix and per app (see the table below) and runs only what you answer `y` to. It
+prints a read-only verification summary at the end.
 
 The installer is idempotent: running it again on an already patched TV goes through the steps,
 re-checks everything and reports OK.
+
+## Steps at a glance — what each one does, and what it is for
+
+Every row is a separate step with its own `y/N` question. Answer **only** for the problems you see on
+the TV; any combination works, and a skipped step touches nothing (no upload, no download, no write).
+
+| Step (the installer asks…) | What it does on the TV | What it fixes / why you would want it | Needs |
+|---|---|---|---|
+| **Terms & Conditions** — “stuck on the T&C screen (error 2014506-1)?” | Only if `table_home_data_disclaimer_info` is empty: inserts the 5 disclaimer rows for the country you pick; sets vconf `db/comss/modelid`, `db/comss/countrycode`, `db/menu/smart_hub/homedatacontrol/defaultdisclaimeragree` | TV stuck on Terms & Conditions (error `2014506-1`), cannot finish Smart Hub setup | country code |
+| **Apps panel** — “loads forever / no apps / remote keys do nothing?” | Patches `/opt/down/panels/apps/src/{app.js,distribution.min.js}` (opens on My Apps, focus, keys work) and clears `widgetinfo.is_need_reset` | Broken Apps panel: endless loading, empty My Apps, dead remote keys | — |
+| **Certificate trust + CA** — “install errors: invalid certification / 118 / 120, or HTTPS failures?” | Adds the Tizen Studio roots **and** the kit's own roots (`kit_dev_root.pem`, `kit_partner_root.pem`) with their SHA-1 fingerprints to the code-signing trust store + `fingerprint_list.xml`; updates `ca-certificate.crt`, `ca.pem` and `/opt/etc/ssl/certs` (+84 symlinks, add-only) | Sideload errors (`invalid certification`, `118`/`120`), HTTPS/CA failures in apps; **required to install the optional apps** | — (mandatory if you install apps) |
+| **Startup popups** — “1–2 'cannot connect to Samsung' popups at boot?” | Suppresses the two popups (bind-mount of the patched firstscreen `DAO.js` + `distribution.min.js`) | Annoying popups on every boot | — |
+| **Boot hook** — “keep those fixes after every reboot?” | Replaces `/opt/etc/parseinfo.sh` with an awk wrapper that runs `boot-fix.sh` at boot: re-applies the mounts, deletes stale SQLite journals, stops `save_error_log` | Makes the trust / popup fixes survive reboot (bind mounts live in RAM) | offered only if trust or popup fix was chosen |
+| **App: StremioK / Tizen 2.4 Media Player / inet-speed** (one question each) | Downloads the pinned upstream `.wgt`, verifies SHA-256, signs it locally with the kit's certificate (`tools/sign-wgt.py`), installs with `wrt-installer`, registers `widgetinfo` + icon (using the TV's own DUID) | Adds a working app to My Apps | certificate trust |
+| **Debloat & speedup** | Removes leftover `FreeMyTVio`; `SIGSTOP` on `save_error_log` (also done at boot by the boot hook) | CPU busy ~76% → ~5% | — |
+| **Final verification** | Read-only report: id, trust/fingerprint counts, CA counts, journals, app count, patch states, vconf | Confirms what is applied | always runs; changes nothing |
+
+### Running only some steps
+
+Nothing forces a full run. Each step above is a separate question, and only the steps you answer `y`
+to are executed — for a `n` nothing is uploaded, downloaded or written. You can re-run
+`./install.sh` at any time to add a step you skipped (it is idempotent and MD5-guarded).
+
+Examples:
+
+- **Only Terms & Conditions**: answer `y` only to the T&C question (then pick the country); `n` to
+  everything else.
+- **Only the Apps panel fix**: `y` only to the Apps panel question.
+- **Only debloat / speedup**: `n` to everything except “Debloat & speedup”.
+- **Only one app**: answer `y` to that app (and `n` to the others). If you did not choose the trust
+  step, the installer asks whether to apply it first (required for apps); say no and the app is skipped.
+- **Trust + popups, applied now but not persisted**: `y` to trust and popups, `n` to the boot hook —
+  the fixes work until the next power-off, and you can re-run later to add the hook.
+- **Just check an already-patched TV**: answer `n` to every question — only the read-only verification runs.
 
 ## What the installer asks and decides
 
