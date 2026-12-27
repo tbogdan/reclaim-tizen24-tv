@@ -33,29 +33,19 @@ We think that once you buy a device, you should be able to keep using it. So thi
 
 ## What this is
 
-A one-command kit that patches what is still patchable on the TV:
+A one-command kit that patches what is still patchable on the TV. Every step is optional and asks first.
 
-- restores the **Terms & Conditions** acceptance, but only when the HDC database has no T&C rows yet:
-  if rows already exist they are left untouched. It inserts the 5 disclaimer rows (for the country you
-  pick) plus the vconf values
-- fixes the **Apps panel** so it opens directly on My Apps with the preinstalled apps visible
-- adds the **certificate trust** needed to install self-signed `.wgt` packages on Tizen 2.4 (the
-  Tizen Studio roots plus the kit's own root certificates, used to sign the apps locally)
-- updates the **CA stores (OS + browser/web engine)** with the current root certificates — add-only, the
-  old ones stay. Without this, sites and apps whose TLS chains use newer/rotated roots fail with
-  certificate errors; the update covers the OS bundle (`/opt/share/ca-certificates/ca-certificate.crt`),
-  the CApath directory (`/opt/etc/ssl/certs`, symlinks) and the web-engine bundle
-  (`/usr/share/cert/ca.pem`, bind mount)
-- installs a **boot hook** that re-applies the changes at every power-on
-- suppresses the two **"Unable to connect to the Samsung server"** popups shown at boot
-- optionally installs three **apps that still work**: StremioK, Tizen 2.4 Media Player, inet-speed
-  (downloaded from their pinned upstream release, SHA-256 checked, signed locally with the kit's own
-  certificate and registered in the app list using the DUID read from the TV at install time — no app
-  binaries and nothing device-specific are stored in this repo)
-- does basic **debloat / speedup** (stops a firmware daemon that burns two CPU cores and deletes
-  leftover SQLite journals that block app launches)
-- checks **MD5 sums** before applying every patch, so a different firmware is left alone instead of
-  being corrupted
+| | Step | What it does |
+|---|---|---|
+| ✅ | **Terms & Conditions** | Brings back the T&C acceptance (error `2014506-1`), only when the HDC database has no T&C rows yet — existing rows stay untouched. Inserts the 5 disclaimer rows for the country you pick plus the vconf values. |
+| ✅ | **Apps panel** | Fixes the Apps panel so it opens directly on My Apps, with the preinstalled apps visible, working focus and remote keys. |
+| ✅ | **Certificate trust** | Adds the trust needed to install self-signed `.wgt` packages on Tizen 2.4: the Tizen Studio roots plus the kit's own root certificates (used to sign the apps locally). |
+| ✅ | **CA update (OS + browser)** | Adds the current root certificates to the OS bundle (`ca-certificate.crt`), the CApath directory (`/opt/etc/ssl/certs`) and the web-engine bundle (`ca.pem`) — add-only, the old roots stay. Fixes sites and apps whose TLS chains use newer or rotated roots. |
+| ✅ | **Firstscreen popups** | Suppresses the two "Unable to connect to the Samsung server" popups shown at boot. |
+| ✅ | **Boot hook** | Re-applies the changes at every power-on: mounts, journal cleanup and the `save_error_log` freeze. |
+| ✅ | **Optional apps** | Installs StremioK, Tizen 2.4 Media Player and inet-speed: downloaded from their pinned upstream release, SHA-256 checked, signed locally with the kit's certificate, registered in the app list with the TV's own DUID — no app binaries or device data in this repo. |
+| ✅ | **Debloat / speedup** | Stops a firmware daemon that burns two CPU cores and clears leftover SQLite journals that block app launches. |
+| ✅ | **MD5-verified patches** | Every patch checks the TV's original file MD5 first — a different firmware is skipped with a warning instead of being corrupted. |
 
 ## Requirements at a glance
 
