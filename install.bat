@@ -110,6 +110,8 @@ if not defined SERIAL (
   )
 )
 if not defined SERIAL (
+  echo   ! The TV only accepts connections whose source address equals developerIP=%DEV_IP%.
+  echo   ! If %DEV_IP% is an alias on this PC, add a static route on the router: 192.168.250.0/24 ^(or %DEV_IP%/32^) -^> this computer's LAN IP.
   echo [ERROR] Cannot connect via sdb. Set Developer Mode -^> Host PC IP ^(to this PC's IP^), restart the TV, or check port 26101.
   goto :fail
 )

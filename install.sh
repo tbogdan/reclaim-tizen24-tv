@@ -222,10 +222,12 @@ say "2. Connecting sdb"
 if "$SDB" connect "$TV_IP:26101" 2>&1 | grep -qE "connected to|already connected"; then
   SERIAL="$TV_IP:26101"
 fi
+HAS_DEV_IP=0
 if [ -z "$SERIAL" ]; then
   wr "direct connection failed (TV only accepts connections from Host PC IP = $DEV_IP)"
   if ! command -v python3 >/dev/null 2>&1; then ensure_python3; fi
   if local_ips | grep -qx "$DEV_IP"; then
+    HAS_DEV_IP=1
     if ! "$SDB" devices 2>/dev/null | grep -q "127.0.0.1:26199"; then
       nohup python3 "$KIT/tools/relay.py" 26199 "$TV_IP" 26101 "$DEV_IP" >"$TMP/relay.log" 2>&1 &
       sleep 1
@@ -235,6 +237,16 @@ if [ -z "$SERIAL" ]; then
   fi
 fi
 if [ -z "$SERIAL" ]; then
+  if [ "$HAS_DEV_IP" = 1 ]; then
+    wr "The relay is bound to $DEV_IP, but no connection came back."
+    wr "The TV answers to $DEV_IP through its default gateway (the router). Add a static route on the router:"
+    wr "  destination 192.168.250.0/24 (or $DEV_IP/32) -> gateway = this computer's LAN IP (one of: $(local_ips | grep -vx "$DEV_IP" | tr '\n' ' '))"
+  else
+    wr "The TV expects connections whose source address equals developerIP=$DEV_IP; this computer does not have that address."
+    wr "Add it: macOS: sudo ifconfig <iface> alias $DEV_IP 255.255.255.0  |  Linux: sudo ip addr add $DEV_IP/24 dev <iface>"
+    wr "and add a static route on the router: 192.168.250.0/24 (or $DEV_IP/32) -> this computer's LAN IP."
+    wr "(Or use the standard Developer Mode path: Host PC IP = this computer's LAN IP, no alias/route needed.)"
+  fi
   die "Cannot connect via sdb. Set Developer Mode -> Host PC IP = $(local_ips | tr '\n' ' ')(any local IP of this PC), restart the TV, or check port 26101."
 fi
 ok "sdb serial: $SERIAL"

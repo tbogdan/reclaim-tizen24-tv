@@ -101,6 +101,15 @@ being applied.
      its normal IP (`<TV_IP>:26101`) but only accepts clients whose source address equals the
      developerIP. This is why the kit ships a small relay (`tools/relay.py` / `tools/relay.ps1`): it binds
      the outgoing connection to that address.
+   - **Static route on the router.** The TV receives the connection from `192.168.250.6`, but that
+     address is not in its own subnet: it sends the reply to its default gateway (the router). Unless
+     the router knows where `192.168.250.0/24` lives, the reply never reaches the computer and
+     `sdb connect` fails even with the alias set. Add a **static route on the router**:
+     destination `192.168.250.0/24` (or `192.168.250.6/32`), gateway = **this computer's LAN IP**
+     (e.g. `192.168.1.x`; typical router menu: *Advanced → Static Routing*). Our test network had
+     exactly this route. If `sdb connect` still fails, the kit prints this hint again with your LAN
+     IP filled in; the alternative is the standard Developer Mode path (b) with the Host PC IP set
+     to your computer's real LAN IP — no alias and no route needed.
    - The service menu route also contains the UART options (`RS-232 Jack`, `Ext Link Support`,
      `USB Serial`, `Serial Log`, `Watchdog`, `Hyper UART`, `Hub`). Do **not** change Type, Tuner or
      do a Factory Reset.
@@ -141,7 +150,8 @@ being applied.
   the TV accepts only its configured developerIP address and that address belongs to your computer, and
   for signing apps (`tools/sign-wgt.py`, pure Python, no extra modules). Windows uses
   `tools/relay.ps1` for the relay and Python 3 for signing. With Hyper UART number 6 the address is
-  `192.168.250.6`; add it to the computer (see step 3a) and the kit connects by itself.
+  `192.168.250.6`; add it to the computer plus the router static route (see step 3a) and the kit
+  connects by itself.
 
 ## How to run
 
