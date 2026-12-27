@@ -123,24 +123,11 @@ blindly. Steps that are pure checks or add-only are still safe to run.
        to `.1`–`.5`, 6–10 map to `.6`) — the **developerIP** seen at `http://<TV_IP>:8001/api/v2/`;
      - start `sdbd`.
 
-   **What the numbers mean, and which ones are fixed**
-
-   | Value | Fixed or placeholder | Meaning |
-   |---|---|---|
-   | `AT-HUB 1` | menu choice | Hyper UART option in `Control → Sub Option → Hyper UART` (our TV) |
-   | `192.168.250.6` | **fixed** (for AT-HUB 1 / stored 6) | developerIP the TV expects as **source address**; this is the address the computer must have as an alias |
-   | `192.168.250.0/24` (mask `255.255.255.0`) | **fixed** | the Hyper UART subnet; the router route must point it to the computer |
-   | `192.168.250.250` | **fixed** (stored 1/6) | TV's own `huart0` address |
-   | `192.168.250.6/32` | **fixed** | host-route form (destination `.6`, mask `255.255.255.255`) — some routers prefer this |
-   | `<TV_IP>` | your LAN | TV's normal LAN address (e.g. `192.168.1.100`) |
-   | `<PC_IP>` | your LAN | this computer's normal LAN address (e.g. `192.168.1.248`) — the installer detects it and asks you to confirm |
-   | `<ROUTER_IP>` | your LAN | default gateway of the LAN (often `192.168.1.1`) |
-   | `<LAN_IFACE>` | your OS | LAN interface: macOS `en0`, Linux `eth0`/`wlan0`, Windows `"Ethernet"` / `"Wi-Fi"` |
-
    **Step 1 — give the computer the address `192.168.250.6` (alias)**
 
    The TV answers SDB on its normal IP (`<TV_IP>:26101`) but only accepts clients whose source address
-   equals the developerIP. Add `192.168.250.6` as a second address on the computer's LAN interface:
+   equals the developerIP. Add `192.168.250.6` as a second address on the computer's LAN interface
+   (`<LAN_IFACE>` = the LAN interface name: macOS `en0`, Linux `eth0`/`wlan0`, Windows `"Ethernet"`/`"Wi-Fi"`):
 
    - macOS: `sudo ifconfig <LAN_IFACE> alias 192.168.250.6 255.255.255.0`
    - Linux: `sudo ip addr add 192.168.250.6/24 dev <LAN_IFACE>`
