@@ -63,8 +63,8 @@ A one-command kit that patches what is still patchable on the TV:
 - **Developer Mode ON** on the TV (step 3a Hyper UART or 3b Apps `12345`).
 - **Smart Security / real-time scanner OFF** on the TV (step 2).
 - **Computer**: `bash` + `curl` (macOS / Linux; Windows: `cmd` + `curl.exe` + `tar.exe` — untested);
-  `sdb` (the kit offers to download Tizen Studio CLI if missing); `python3` only for the relay and for
-  signing apps.
+  `sdb` (any sdb; if missing the kit only offers the Tizen Studio CLI download to get `sdb`);
+  `python3` only for the relay and for signing apps (no Tizen Studio needed for signing).
 - **Optional apps**: need the certificate trust step (the installer offers it automatically).
 
 Full details are in *Requirements on the TV* and *Requirements on the computer* below.
@@ -77,7 +77,7 @@ Full details are in *Requirements on the TV* and *Requirements on the computer* 
 | Platform | `16_HAWKM_FHD` |
 | Firmware | **T-HKMFKDEUC-1260.1** (build `rel-tztv-2.4-trunk2016-hawk-m-fhd_20220615.1`, 2022-06-14) |
 | Tizen | 2.4 |
-| **Tested operating system** | **macOS only** (Apple Silicon + Rosetta, Tizen Studio CLI 6.1, 2026-12-27) |
+| **Tested operating system** | **macOS only** (Apple Silicon + Rosetta, sdb from Tizen Studio CLI 6.1, 2026-12-27) |
 | Other scripts included | Linux (`install.sh`) and Windows (`install.bat`) — **not tested** |
 
 **Any other model, firmware version or Tizen version is untested.** The kit still runs on another
@@ -103,8 +103,9 @@ blindly. Steps that are pure checks or add-only are still safe to run.
    - Put the TV in **standby**. On the physical remote press, in order:
      **INFO → MENU → MUTE → POWER** (the sequence that worked on our UE32K5502; on some Samsung
      remotes the alternative is **MUTE → 1 → 8 → 2 → POWER**). The TV turns on into the service menu.
-   - Navigate to **Control → Sub Option → Hyper UART** and set a number (1–10). On our TV the stored
-     value is **6** (`/opt/etc/HyperUART_IP_Addr` on the TV shows `6`).
+   - Navigate to **Control → Sub Option → Hyper UART**. On our TV it was set to **AT-HUB 1** (the TV
+     stored HyperUART number **6** in `/opt/etc/HyperUART_IP_Addr`). We expect the other Hyper UART
+     choices / numbers (1–10) to work the same way — only AT-HUB 1 (number 6) was tested.
    - That is enough: the TV runs `/etc/HyperUART/huart0_ipsetting.sh` and
      `/etc/HyperUART/sdbd_start.sh`, which
      - brings up `huart0` at `192.168.250.250` (number 1 or 6), `192.168.250.251` (2 or 7),
@@ -147,7 +148,7 @@ blindly. Steps that are pure checks or add-only are still safe to run.
    - Enter from standby with **INFO → MENU → MUTE → POWER** (see above).
    - Navigate: up/down selects a row, left/right changes a value. Exit: Return/Exit.
    - `Control → Sub Option` (only if you want UART on the USB port): `RS-232 Jack` = **Debug**,
-     `EXT Link Support` = **ON**, `USB Serial` = **ON**, `Serial Log` = **ON**, `Watchdog` = **OFF**.
+     `EXT Link Support` = **ON**, `USB Serial` = **ON**, `Serial Log` = **OFF**, `Watchdog` = **OFF**.
      While set like this, that USB port no longer works as a USB port. Do **not** touch
      Type / Tuner / Factory Reset.
 
@@ -155,15 +156,17 @@ blindly. Steps that are pure checks or add-only are still safe to run.
 
 ## Requirements on the computer
 
-- **macOS / Linux**: `bash` and `curl`. `sdb` is not shipped in this repository: if it is missing, the
-  script offers to download Tizen Studio CLI (web-cli, ~280 MB) for your OS:
+- **`sdb`** (the Tizen Smart Development Bridge). It is **not shipped** in this repository and
+  **Tizen Studio is not needed for anything else** — apps are signed by the kit's own signer
+  (`tools/sign-wgt.py`, pure Python). Any `sdb` works: one in `PATH`, one in `~/tizen-studio`, or
+  `SDB_BIN=/path/to/sdb`. If `sdb` is missing, the installer only offers to download the Tizen
+  Studio CLI (web-cli, ~280 MB) to get `sdb` for your OS:
   - macOS: `https://download.tizen.org/sdk/Installer/tizen-studio_6.1/web-cli_Tizen_Studio_6.1_macos-64.bin`
   - Linux: `https://download.tizen.org/sdk/Installer/tizen-studio_6.1/web-cli_Tizen_Studio_6.1_ubuntu-64.bin`
-- **Windows 10/11**: `curl.exe` and `tar.exe` (both built into Windows 10 1803 and later) and
-  `powershell.exe`. You need `sdb.exe` from Tizen Studio. If it is missing, `install.bat` offers to
-  download and run the CLI installer from
-  `https://download.tizen.org/sdk/Installer/tizen-studio_6.1/web-cli_Tizen_Studio_6.1_windows-64.exe`.
-  The Windows script is included for convenience and is **untested**.
+  - Windows: `https://download.tizen.org/sdk/Installer/tizen-studio_6.1/web-cli_Tizen_Studio_6.1_windows-64.exe`
+- **macOS / Linux**: `bash` and `curl`. **Windows 10/11**: `curl.exe` and `tar.exe` (both built into
+  Windows 10 1803 and later) and `powershell.exe`; install.bat is included for convenience and is
+  **untested**.
 - `python3` is needed on macOS/Linux for two optional things: the small relay (`tools/relay.py`), when
   the TV accepts only its configured developerIP address and that address belongs to your computer, and
   for signing apps (`tools/sign-wgt.py`, pure Python, no extra modules). Windows uses
@@ -215,7 +218,7 @@ the TV; any combination works, and a skipped step touches nothing (no upload, no
 | **Startup popups** — “1–2 'cannot connect to Samsung' popups at boot?” | Suppresses the two popups (bind-mount of the patched firstscreen `DAO.js` + `distribution.min.js`) | Annoying popups on every boot | — |
 | **Boot hook** — “keep those fixes after every reboot?” | Replaces `/opt/etc/parseinfo.sh` with an awk wrapper that runs `boot-fix.sh` at boot: re-applies the mounts, deletes stale SQLite journals, stops `save_error_log` | Makes the trust / popup fixes survive reboot (bind mounts live in RAM) | offered only if trust or popup fix was chosen |
 | **App: StremioK / Tizen 2.4 Media Player / inet-speed** (one question each) | Downloads the pinned upstream `.wgt`, verifies SHA-256, signs it locally with the kit's certificate (`tools/sign-wgt.py`), installs with `wrt-installer`, registers `widgetinfo` + icon (using the TV's own DUID) | Adds a working app to My Apps | certificate trust |
-| **Debloat & speedup** | Removes leftover `FreeMyTVio`; `SIGSTOP` on `save_error_log` (also done at boot by the boot hook) | CPU busy ~76% → ~5% | — |
+| **Debloat & speedup** | `SIGSTOP` on `save_error_log` (also done at boot by the boot hook) | CPU busy ~76% → ~5% | — |
 | **Final verification** | Read-only report: id, trust/fingerprint counts, CA counts, journals, app count, patch states, vconf | Confirms what is applied | always runs; changes nothing |
 
 ### Running only some steps
@@ -345,9 +348,8 @@ What the kit does:
   effect: CPU busy 76% → about 5%.
 - **SQLite journals with the wrong SMACK label** — `wrt-installer` leaves
   `/opt/dbspace/.pkgmgr_parser.db-journal` owned by the `wrt-installer` label, which blocks every
-  app that reads the package database (YouTube was one). The boot hook deletes it; the installer
-  deletes it after every install.
-- **Leftover `FreeMyTVio`** from testing is uninstalled.
+  app that reads the package database. The boot hook deletes it; the installer deletes it after
+  every install.
 
 What you can do on top of that:
 
@@ -359,18 +361,6 @@ What you can do on top of that:
 - Do **not** update the firmware. An update can close the `vd_appinstall` hole and reset everything.
 - Turn Developer Mode off once you no longer need SDB.
 - Do not run heavy apps at the same time; 1.1 GB RAM and four cores is all this TV has.
-
-## Known limitations
-
-- Tizen 2.4 ships an old WebKit (ES5). Modern web apps do not run: AIOStreams throws
-  `SyntaxError: Unexpected token '='`, Stremio-Tizen4 shows a black screen. Use the legacy builds:
-  StremioK, Tizen 2.4 Media Player, TizenTube 2.4 Native.
-- The stock YouTube app says it is too old (YouTube backend). TizenTube 2.4 Native works.
-- e-Manual opens with a "Country folder does not exist" dialog (the image lacks that folder).
-- The official Plex app has no public `.wgt`; StremioK covers Plex libraries.
-- `wascmd` and `tizen install` still reject our WGTs with 118/120. The kit uses `wrt-installer`.
-- Developer Mode stays on after installation.
-- The bind mounts live in RAM. The boot hook re-applies them at every boot.
 
 ## Kit contents
 
