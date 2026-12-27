@@ -68,7 +68,9 @@ A one-command kit that patches what is still patchable on the TV:
 - **Smart Security / real-time scanner OFF** on the TV (step 2).
 - **Computer**: `bash` + `curl` (macOS / Linux; Windows: `cmd` + `curl.exe` + `tar.exe` — untested);
   `sdb` (any sdb; if missing the kit only offers the Tizen Studio CLI download to get `sdb`);
-  `python3` only for the relay and for signing apps (no Tizen Studio needed for signing).
+  **Python 3** — the kit ships two Python scripts (`tools/relay.py` for the sdb relay and
+  `tools/sign-wgt.py` for signing apps); standard library only, no extra modules. No Tizen Studio
+  needed for signing.
 - **Optional apps**: need the certificate trust step (the installer offers it automatically).
 
 Full details are in *Requirements on the TV* and *Requirements on the computer* below.
@@ -180,12 +182,15 @@ bound to that address (port 26199, no privileged port).
 - **macOS / Linux**: `bash` and `curl`. **Windows 10/11**: `curl.exe` and `tar.exe` (both built into
   Windows 10 1803 and later) and `powershell.exe`; install.bat is included for convenience and is
   **untested**.
-- `python3` is needed on macOS/Linux for two optional things: the small relay (`tools/relay.py`), when
-  the TV accepts only its configured developerIP address and that address belongs to your computer, and
-  for signing apps (`tools/sign-wgt.py`, pure Python, no extra modules). Windows uses
-  `tools/relay.ps1` for the relay and Python 3 for signing. With Hyper UART number 6 the address is
-  `192.168.250.6`; add it to the computer plus the router static route (see step 3a) and the kit
-  connects by itself.
+- **Python 3** — a dependency of the kit's Python scripts:
+  - `tools/relay.py` — the sdb relay, needed only when the TV accepts only its configured
+    developerIP address and that address belongs to your computer (with Hyper UART number 6 this is
+    `192.168.250.6`; add it to the computer plus the router static route, see step 3a). Windows uses
+    `tools/relay.ps1` for the same relay.
+  - `tools/sign-wgt.py` — the WGT signer, needed only when you choose to install an app.
+  No extra modules are required (standard library only). If `python3` is missing, the installer
+  offers to install it before these steps run (macOS: brew; Linux: apt). On Windows, `install.bat`
+  uses `python` or `py -3` for the signer.
 
 ## How to run
 

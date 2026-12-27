@@ -12,7 +12,6 @@ set "PAYLOAD=%KIT%\payload"
 set "STAGES=%PAYLOAD%\stages"
 set "TMP=%TEMP%\tv-root-kit"
 if not exist "%TMP%" mkdir "%TMP%"
-if not defined TV_IP set "TV_IP=192.168.1.100"
 set "SDB="
 set "SERIAL="
 set "DEV_IP="
@@ -59,9 +58,22 @@ if not defined SDB (
 )
 echo   OK sdb: %SDB%
 
+rem ---------- IPs (detect local IPs + prefill) ----------
+if defined PC_IP goto :have_pc_ip
+echo.
+echo Local IPv4 addresses on this computer:
+powershell -NoProfile -Command "(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue).IPAddress" 2>nul
+set "DET_PC_IP="
+for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "$r=Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue; $best=$null; foreach($x in $r){ if($best -eq $null -or $x.RouteMetric -lt $best.RouteMetric){$best=$x} }; if($best){ $a=Get-NetIPAddress -InterfaceIndex $best.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue; foreach($y in $a){ if($y.IPAddress -notlike '169.254.*'){ Write-Output $y.IPAddress; break } } }"`) do set "DET_PC_IP=%%i"
+set /p "PC_IP=Computer IP (this PC, on the same LAN as the TV) [%DET_PC_IP%]: "
+if not defined PC_IP set "PC_IP=%DET_PC_IP%"
+if not defined PC_IP set "PC_IP=192.168.1.50"
+:have_pc_ip
+if defined TV_IP goto :have_tv_ip
+set /p "TV_IP=TV IP address [192.168.1.100]: "
 if not defined TV_IP set "TV_IP=192.168.1.100"
-if not defined NOASK set /p "TV_IP=TV IP address [%TV_IP%]: "
-if not defined TV_IP set "TV_IP=192.168.1.100"
+:have_tv_ip
+echo   OK computer IP: %PC_IP% ; TV IP: %TV_IP%
 
 rem ---------- 1. TV API ----------
 echo.
@@ -87,8 +99,9 @@ if not "%DEVMODE%"=="1" (
   echo   Developer Mode is OFF on the TV. Two ways to enable it ^(README.md section 3^):
   echo     A^) Service menu ^(Hyper UART^) - how the test TV was enabled, works even if Apps is blocked:
   echo        - TV in standby, remote: INFO -^> MENU -^> MUTE -^> POWER ^(alt: MUTE -^> 1 -^> 8 -^> 2 -^> POWER^)
-  echo        - Control -^> Sub Option -^> Hyper UART = number 1..10 ^(our TV: 6^)
-  echo        - the TV sets developerIP 192.168.250.N and starts sdbd; give this PC that address, run again
+  echo        - Control -^> Sub Option -^> Hyper UART = AT-HUB 1 ^(our TV; the TV stores HyperUART number 6 -^> developerIP 192.168.250.6^)
+  echo          Other Hyper UART choices ^(numbers 1..10^) are expected to work the same way ^(only AT-HUB 1 / number 6 was tested^)
+  echo        - the TV sets developerIP 192.168.250.N and starts sdbd; give this PC that address ^(+ router static route 192.168.250.0/24 -^> %PC_IP%^), run again
   echo     B^) Standard: Apps -^> 1-2-3-4-5 -^> Developer Mode ON -^> Host PC IP = this computer -^> reboot
   goto :fail
 )
@@ -156,7 +169,7 @@ call :ask "Terms & Conditions: is the TV stuck on the Terms & Conditions screen 
 if not errorlevel 1 set "DO_TC=1"
 call :ask "Apps panel: does it stay on loading / show no apps / remote keys do nothing? Patch the Apps panel?"
 if not errorlevel 1 set "DO_PANEL=1"
-call :ask "Certificate errors: installing apps fails with 'invalid certification' or 118/120? Apply the certificate trust store + CA update?"
+call :ask "Certificate errors: installing apps fails with 'invalid certification' or 118/120, or apps fail HTTPS? Apply the certificate trust store + CA update?"
 if not errorlevel 1 set "DO_TRUST=1"
 call :ask "Startup popups: do one or two 'cannot connect to Samsung' popups appear at boot? Suppress them?"
 if not errorlevel 1 set "DO_FS=1"
@@ -189,7 +202,7 @@ goto :q_debloat
 call :ask "Keep those fixes after every reboot (boot hook in /opt/etc/parseinfo.sh)?"
 if not errorlevel 1 set "DO_BOOT=1"
 :q_debloat
-call :ask "Debloat & speedup: remove leftover test app and stop the save_error_log CPU hog?"
+call :ask "Debloat & cleanup / speedup: remove the leftover test app (if any) and stop the save_error_log CPU hog?"
 if not errorlevel 1 set "DO_DEBL=1"
 
 rem ---------- country (only when T&C are patched) ----------
