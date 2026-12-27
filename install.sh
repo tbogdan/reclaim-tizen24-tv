@@ -201,8 +201,9 @@ ok "TV API reachable"
 MODEL="$(jget model)"; MODNAME="$(jget modelName)"; DEVMODE="$(jget developerMode)"; DEV_IP="$(jget developerIP)"; CC="$(jget countryCode)"
 say "TV: modelName=$MODNAME model=$MODEL country=$CC developerMode=$DEVMODE developerIP=$DEV_IP"
 if [ "$MODEL" != "16_HAWKM_FHD" ]; then
-  wr "This is not the tested model (16_HAWKM_FHD). The kit is tested ONLY on UE32K5502 with fw T-HKMFKDEUC-1260.1."
-  ask "Continue anyway?" || die "Aborted (untested model)"
+  wr "WARNING: untested model/firmware: $MODEL (the kit was tested only on UE32K5502 / 16_HAWKM_FHD / T-HKMFKDEUC-1260.1)."
+  wr "Each step verifies the TV's files first (MD5) and skips itself when they differ, so nothing is overwritten blindly."
+  ask "Continue anyway with this untested model?" || die "Aborted (untested model)"
 fi
 if [ "$DEVMODE" != "1" ]; then
   cat <<'EOT'
@@ -308,7 +309,7 @@ if [ "$NEED_PAYLOAD" = 1 ]; then
   COPYFILE_DISABLE=1 tar czf "$TMP/payload.tgz" -C "$PAYLOAD" . || die "tar payload failed"
   push_tv "$TMP/payload.tgz" /tmp/kit-payload.tgz || die "push payload failed"
   run_stage "$PAYLOAD/stages/01-extract.sh" "payload extract"
-  printf 'COUNTRY=%s\n' "$COUNTRY" > "$TMP/kit-params.sh"
+  printf 'COUNTRY=%s\nMODEL=%s\n' "$COUNTRY" "$MODEL" > "$TMP/kit-params.sh"
   push_tv "$TMP/kit-params.sh" /tmp/kit-params.sh || die "push params failed"
 fi
 

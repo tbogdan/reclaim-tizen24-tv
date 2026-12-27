@@ -1,7 +1,8 @@
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH
 [ -f /tmp/kit-params.sh ] && . /tmp/kit-params.sh
 COUNTRY="${COUNTRY:-}"
-echo "country selected: ${COUNTRY:-<none>}"
+MODEL="${MODEL:-}"
+echo "country selected: ${COUNTRY:-<none>} model: ${MODEL:-<auto>}"
 HDB=/opt/usr/apps/org.tizen.homedatacontrol-service/data/data.db
 echo "HDC db: $HDB $([ -f $HDB ] && echo present || echo MISSING)"
 if [ -f "$HDB" ]; then
@@ -31,7 +32,11 @@ setv() {
   if [ "$cur" = "$k,$t,$v" ]; then echo "vconf ok: $k = $v"; else
     /usr/bin/vconftool set -t "$t" "$k" "$v" >/dev/null 2>&1; echo "vconf set: $k = $v ($t)"; fi
 }
-setv string db/comss/modelid 16_HAWKM_FHD
+if [ -z "$MODEL" ]; then
+  MODEL="$(/usr/bin/vconftool get db/comss/modelid 2>/dev/null | head -1 | cut -d, -f3)"
+fi
+[ -z "$MODEL" ] && MODEL="16_HAWKM_FHD"
+setv string db/comss/modelid "$MODEL"
 setv string db/comss/countrycode "$COUNTRY"
 setv int db/menu/smart_hub/homedatacontrol/defaultdisclaimeragree 1
 echo "vconf now: $(getv db/comss/modelid) | $(getv db/comss/countrycode) | $(getv db/menu/smart_hub/homedatacontrol/defaultdisclaimeragree)"

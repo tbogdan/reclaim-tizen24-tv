@@ -74,9 +74,10 @@ if not defined MODEL (
 echo   OK TV API reachable
 echo   TV: modelName=%MODNAME% model=%MODEL% country=%COUNTRY% developerMode=%DEVMODE% developerIP=%DEV_IP%
 if not "%MODEL%"=="16_HAWKM_FHD" (
-  echo   ! This is not the tested model ^(16_HAWKM_FHD^). The kit is tested ONLY on UE32K5502 / T-HKMFKDEUC-1260.1.
+  echo   ! WARNING: untested model/firmware: %MODEL% ^(the kit was tested only on UE32K5502 / 16_HAWKM_FHD / T-HKMFKDEUC-1260.1^).
+  echo   ! Each step verifies the TV's files first ^(MD5^) and skips itself when they differ, so nothing is overwritten blindly.
   set "ANS="
-  set /p "ANS=Continue anyway? [y/N]: "
+  set /p "ANS=Continue anyway with this untested model? [y/N]: "
   if /i not "!ANS!"=="y" goto :abort
 )
 if not "%DEVMODE%"=="1" (
@@ -206,6 +207,7 @@ if errorlevel 1 (
 )
 echo   OK country: %COUNTRY%
 > "%TMP%\kit-params.sh" echo COUNTRY=%COUNTRY%
+>> "%TMP%\kit-params.sh" echo MODEL=%MODEL%
 :after_country
 if defined DO_TC set "NEED_PAYLOAD=1"
 if defined DO_PANEL set "NEED_PAYLOAD=1"

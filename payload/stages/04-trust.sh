@@ -3,6 +3,10 @@ export PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH
 FPL_ORIG_MD5=ddb7aec105f0fead54235c2a69ddf814
 FPL_PREV_MD5=dead4dd571785385321874a9e08ad4b7
 FPL_NEW_MD5=b2f5efcbdb0bd792bf74dc304d57fe1a
+CA_BUNDLE_ORIG_MD5=e9a146d885528f321aa957c788a0ec1f
+CA_BUNDLE_NEW_MD5=edb93c9f3331822e827572f6a44041f1
+CA_PEM_ORIG_MD5=2e8daa7a98e2f9005c9a5f1bb0850f36
+CA_PEM_NEW_MD5=69ea6a87afba5abe55fd23726f3494a9
 P=/tmp/kit-payload
 md5of() { md5sum "$1" 2>/dev/null | cut -d' ' -f1; }
 
@@ -25,8 +29,20 @@ mkdir -p /opt/backup/tv-root-kit
 [ -f /opt/backup/tv-root-kit/ca-certificate.crt.orig ] || cp /opt/share/ca-certificates/ca-certificate.crt /opt/backup/tv-root-kit/ca-certificate.crt.orig
 [ -f /opt/backup/tv-root-kit/webappservice.db.orig ] || cp /opt/dbspace/.webappservice.db /opt/backup/tv-root-kit/webappservice.db.orig
 
-cp "$P/certfix/ca-certificate.crt" /opt/share/ca-certificates/ca-certificate.crt
-echo "ca-certificate.crt certs: $(grep -c BEGIN /opt/share/ca-certificates/ca-certificate.crt)"
+CUR_BUNDLE="$(md5of /opt/share/ca-certificates/ca-certificate.crt)"
+PAY_BUNDLE="$(md5of $P/certfix/ca-certificate.crt)"
+if [ "$PAY_BUNDLE" = "$CA_BUNDLE_NEW_MD5" ]; then
+  if [ "$CUR_BUNDLE" = "$CA_BUNDLE_NEW_MD5" ]; then
+    echo "ca-certificate.crt: already the updated bundle"
+  elif [ "$CUR_BUNDLE" = "$CA_BUNDLE_ORIG_MD5" ]; then
+    cp "$P/certfix/ca-certificate.crt" /opt/share/ca-certificates/ca-certificate.crt
+    echo "ca-certificate.crt: updated, certs=$(grep -c BEGIN /opt/share/ca-certificates/ca-certificate.crt)"
+  else
+    echo "CA BUNDLE SKIPPED: this firmware's ca-certificate.crt differs from the tested one (md5 $CUR_BUNDLE) - left untouched"
+  fi
+else
+  echo "CA BUNDLE SKIPPED: payload ca-certificate.crt corrupted (md5 $PAY_BUNDLE)"
+fi
 
 n=0
 while read -r name; do
@@ -37,7 +53,15 @@ echo "CApath symlinks added now: $n ; total entries: $(ls /opt/etc/ssl/certs | w
 
 # ---- mounts (only verified pieces) ----
 mount --bind /opt/certfix/tizen /usr/share/cert-svc/certs/code-signing/tizen
-mount --bind /opt/certfix/ca/ca.pem /usr/share/cert/ca.pem
+CUR_CA_PEM="$(md5of /usr/share/cert/ca.pem)"
+PAY_CA_PEM="$(md5of $P/certfix/ca/ca.pem)"
+if [ "$PAY_CA_PEM" != "$CA_PEM_NEW_MD5" ]; then
+  echo "CA.PEM SKIPPED: payload ca.pem corrupted (md5 $PAY_CA_PEM)"
+elif [ "$CUR_CA_PEM" = "$CA_PEM_ORIG_MD5" ] || [ "$CUR_CA_PEM" = "$CA_PEM_NEW_MD5" ]; then
+  mount --bind /opt/certfix/ca/ca.pem /usr/share/cert/ca.pem
+else
+  echo "CA.PEM SKIPPED: this firmware's /usr/share/cert/ca.pem differs from the tested one (md5 $CUR_CA_PEM) - not mounted"
+fi
 if [ "$FPL_OK" = "1" ]; then
   mount --bind /opt/certfix/fingerprint_list.xml /usr/share/wrt-engine/fingerprint_list.xml
 else echo "NOTE: fingerprint_list not mounted (skipped)"; fi

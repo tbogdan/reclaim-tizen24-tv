@@ -80,10 +80,12 @@ Full details are in *Requirements on the TV* and *Requirements on the computer* 
 | **Tested operating system** | **macOS only** (Apple Silicon + Rosetta, Tizen Studio CLI 6.1, 2026-12-27) |
 | Other scripts included | Linux (`install.sh`) and Windows (`install.bat`) — **not tested** |
 
-**Any other model, firmware version or Tizen version is untested.** The kit asks for explicit
-confirmation if the model is not `16_HAWKM_FHD`, and it checks file MD5 sums against the tested
-firmware before patching. If a file does not match, that patch is skipped with a warning instead of
-being applied.
+**Any other model, firmware version or Tizen version is untested.** The kit still runs on another
+model if you confirm it: it shows a warning for the untested model and continues only when you
+answer `y` (or `N` to abort). Every step is then checked against the tested firmware's MD5 sums
+before it touches anything — if a file differs, that step skips itself with a warning instead of
+being applied, so an unknown firmware only loses the steps it does not match, nothing is overwritten
+blindly. Steps that are pure checks or add-only are still safe to run.
 
 ## Requirements on the TV (minimum)
 
@@ -277,6 +279,8 @@ tested firmware (MD5 checksums baked into the scripts):
 | Apps panel (`/opt/down/panels/apps/src`) | MD5 of `src_original/app.js` and `distribution.min.js`; payload files are checked too. Mismatch → **skipped** with a warning |
 | firstscreen popup fix | MD5 of `DAO.js` and `distribution.min.js` (accepts either the original or the already-patched file); mismatch → not mounted, boot-fix will not mount it |
 | `fingerprint_list.xml` | MD5 of the TV file (original firmware, earlier kit version or current kit version) and of the payload copy; mismatch → not mounted |
+| `ca-certificate.crt` (CA bundle) | MD5 must be the tested original (`e9a146d8…`) or already updated (`edb93c9f…`); other firmware → left untouched (backup kept in `/opt/backup/tv-root-kit/`) |
+| `/usr/share/cert/ca.pem` (bind mount) | MD5 must be the tested original (`2e8daa7a…`) or already updated (`69ea6a87…`); other firmware → not mounted |
 | `/opt/etc/parseinfo.sh` (boot hook) | MD5 must be the known original (or already replaced). Mismatch → boot hook is not installed, everything else continues |
 | T&C database | schema of `table_home_data_disclaimer_info` must contain `isAgreementPut` and `countryCode`; mismatch → skipped |
 | HDC / apps DB fixes | row counts / already-agreed checks before writing |
