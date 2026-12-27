@@ -369,7 +369,18 @@ if errorlevel 1 (
 echo   OK signed
 "%SDB%" -s %SERIAL% push "%TMP%\signed.wgt" /tmp/kit-app.wgt >nul 2>&1
 "%SDB%" -s %SERIAL% push "%PAYLOAD%\sql\%~4" /tmp/kit-app.sql >nul 2>&1
-call :stage %~5
+type "%STAGES%\%~5" > "%TMP%\app-stage.sh"
+type "%STAGES%\app-install-common.sh" >> "%TMP%\app-stage.sh"
+call :stage_file "%TMP%\app-stage.sh" "%~5"
+goto :eof
+
+:stage_file
+rem %1 = local stage file to push as /tmp/rkit-stage.sh, %2 = stage label
+"%SDB%" -s %SERIAL% push "%~1" /tmp/rkit-stage.sh >nul 2>&1
+"%SDB%" -s %SERIAL% shell "0;vd_appinstall a a;awk${IFS}-f${IFS}/tmp/rkit-run.awk" > "%TMP%\rk_out.txt" 2>&1
+type "%TMP%\rk_out.txt"
+findstr /b /c:"RKIT_RC=0" "%TMP%\rk_out.txt" >nul
+if errorlevel 1 echo   ! stage %~2 returned non-zero
 goto :eof
 
 :abort

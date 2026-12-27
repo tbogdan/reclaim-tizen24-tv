@@ -1,5 +1,6 @@
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH
-# Shared app install body for stages 10/11/12. Caller sets PKG and APPID, then sources this file.
+# Shared app install body for stages 10/11/12. The installer appends this file after the PKG/APPID line
+# of the selected stage and pushes the result as ONE script to the TV (no extra source on the TV).
 rm -f /opt/dbspace/.pkgmgr_parser.db-journal
 OUT=$(/usr/bin/wrt-installer -i /tmp/kit-app.wgt 2>&1)
 RC=$?
@@ -10,7 +11,11 @@ if printf '%s\n' "$OUT" | grep -q "installation was successful"; then
   DUID="$(/usr/bin/vconftool get db/comss/hwduid 2>/dev/null | head -1 | cut -d, -f3)"
   [ -z "$DUID" ] && DUID="$(tr -cd 'A-Za-z0-9' < /opt/var/kdb/db/comss/hwduid 2>/dev/null)"
   echo "DUID read from TV: ${DUID:-<empty>}"
-  sed "s/__DUID__/$DUID/g" /tmp/kit-app.sql | sqlite3 /opt/dbspace/.webappservice.db
+  if sed "s/__DUID__/$DUID/g" /tmp/kit-app.sql | sqlite3 /opt/dbspace/.webappservice.db; then
+    echo "webappservice.db registration OK for $APPID"
+  else
+    echo "WARNING: webappservice.db registration FAILED for $APPID (sqlite3 rc=$?); app installed but may not show in panel"
+  fi
   rm -f /opt/dbspace/.webappservice.db-journal
   ICON=/opt/usr/apps/$PKG/shared/res/$APPID.png
   for sub in FirstScreen Panel; do

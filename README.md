@@ -316,10 +316,10 @@ Examples:
   asks whether to apply the trust step first, and skips the app if you say no.
 - **Country (ISO alpha-2).** After connecting it prints the country code the TV reports and asks for the
   country code to use (default = the TV's current code, e.g. `RO`). The input is validated against the
-  ISO 3166-1 alpha-2 list embedded in the script. The chosen code is used for the Terms & Conditions
-  rows (`countryCode`) and for `db/comss/countrycode`. A list of all accepted codes is in
-  `install.sh` / `install.bat` (`ISO_CODES`). The TV firmware does not store a single "available
-  countries" file; the alpha-2 codes are the ones its vconf accepts.
+  ISO 3166-1 alpha-2 list in `payload/iso-codes.txt` (248 codes, read by both `install.sh` and
+  `install.bat`). The chosen code is used for the Terms & Conditions rows (`countryCode`) and for
+  `db/comss/countrycode`. The TV firmware does not store a single "available countries" file; the
+  alpha-2 codes are the ones its vconf accepts.
 - **Terms & Conditions are only added when they are missing.** If `table_home_data_disclaimer_info`
   already has rows, the installer prints them and does **not** modify the database.
 - **DUID is read from the TV** (`vconftool get db/comss/hwduid`) when an app is registered in
@@ -436,7 +436,9 @@ payload/parseinfo.sh           awk wrapper for /opt/etc/parseinfo.sh
 payload/rkit-run.awk           awk bridge that sources /tmp/rkit-stage.sh as bash
 payload/sign/                  kit signing material: author + distributor key/cert (PEM) for the WGT signer
 payload/sql/                   hdc_disclaimer.sql + ws_*.sql
-payload/stages/                per-step root scripts (verification + patch logic) shared by all installers
+payload/stages/                per-step root scripts (verification + patch logic) shared by all installers;
+                               app-install-common.sh is appended to stages 10/11/12 into one script
+payload/iso-codes.txt          accepted ISO alpha-2 country codes (248), read by both installers
 ```
 
 ## Signing

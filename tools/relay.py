@@ -30,6 +30,10 @@ def handle(c):
         s.connect((THOST, TPORT))
     except Exception as e:
         print("relay connect error:", e, flush=True)
+        try:
+            s.close()
+        except Exception:
+            pass
         c.close()
         return
     threading.Thread(target=pipe, args=(c, s), daemon=True).start()

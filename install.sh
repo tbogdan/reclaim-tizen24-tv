@@ -197,7 +197,9 @@ install_app() { # $1 label, $2 url, $3 sha256, $4 sql, $5 stage
   ok "signed: $(basename "$SIGNED_WGT")"
   push_tv "$SIGNED_WGT" /tmp/kit-app.wgt || return 1
   push_tv "$PAYLOAD/sql/$sql" /tmp/kit-app.sql || return 1
-  rk_run "$PAYLOAD/stages/$stg" || true
+  # one self-contained stage script on the TV: PKG/APPID line + shared install body
+  cat "$PAYLOAD/stages/$stg" "$PAYLOAD/stages/app-install-common.sh" > "$TMP/app-stage.sh" || return 1
+  rk_run "$TMP/app-stage.sh" || true
 }
 
 # ================= MAIN =================

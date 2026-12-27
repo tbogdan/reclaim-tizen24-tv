@@ -9,6 +9,8 @@ CA_PEM_ORIG_MD5=2e8daa7a98e2f9005c9a5f1bb0850f36
 CA_PEM_NEW_MD5=69ea6a87afba5abe55fd23726f3494a9
 P=/tmp/kit-payload
 md5of() { md5sum "$1" 2>/dev/null | cut -d' ' -f1; }
+is_mounted() { awk -v t="$1" '$2==t{f=1} END{exit !f}' /proc/mounts; }
+bind_once() { is_mounted "$2" || mount --bind "$1" "$2"; }
 
 # ---- evaluate compatibility BEFORE touching anything ----
 CUR_FPL="$(md5of /usr/share/wrt-engine/fingerprint_list.xml)"
@@ -60,17 +62,17 @@ done < "$P/certfix/newcerts-links.txt"
 echo "CApath symlinks added now: $n ; total entries: $(ls /opt/etc/ssl/certs | wc -l)"
 
 # ---- mounts (only verified pieces) ----
-mount --bind /opt/certfix/tizen /usr/share/cert-svc/certs/code-signing/tizen
+bind_once /opt/certfix/tizen /usr/share/cert-svc/certs/code-signing/tizen
 CUR_CA_PEM="$(md5of /usr/share/cert/ca.pem)"
 PAY_CA_PEM="$(md5of $P/certfix/ca/ca.pem)"
 if [ "$PAY_CA_PEM" != "$CA_PEM_NEW_MD5" ]; then
   echo "CA.PEM SKIPPED: payload ca.pem corrupted (md5 $PAY_CA_PEM)"
 elif [ "$CUR_CA_PEM" = "$CA_PEM_ORIG_MD5" ] || [ "$CUR_CA_PEM" = "$CA_PEM_NEW_MD5" ]; then
-  mount --bind /opt/certfix/ca/ca.pem /usr/share/cert/ca.pem
+  bind_once /opt/certfix/ca/ca.pem /usr/share/cert/ca.pem
 else
   echo "CA.PEM SKIPPED: this firmware's /usr/share/cert/ca.pem differs from the tested one (md5 $CUR_CA_PEM) - not mounted"
 fi
 if [ "$FPL_OK" = "1" ]; then
-  mount --bind /opt/certfix/fingerprint_list.xml /usr/share/wrt-engine/fingerprint_list.xml
+  bind_once /opt/certfix/fingerprint_list.xml /usr/share/wrt-engine/fingerprint_list.xml
 else echo "NOTE: fingerprint_list not mounted (skipped)"; fi
 echo "fingerprint flags: pub=$(grep -c FF:28:4A:58 /usr/share/wrt-engine/fingerprint_list.xml 2>/dev/null) partner=$(grep -c 4A:50:B0:B4 /usr/share/wrt-engine/fingerprint_list.xml 2>/dev/null) ca.pem_certs=$(grep -c BEGIN /usr/share/cert/ca.pem)"
