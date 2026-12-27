@@ -477,3 +477,12 @@ If an app is already installed on the TV with a different author certificate (fo
 earlier build signed with Tizen Studio), the TV refuses to update it (`install failed[118, -12]`).
 Remove the old copy first (`/usr/bin/wrt-installer -un <package>` on the TV) and install again — its
 settings are lost.
+
+## License
+
+GPL-3.0-or-later — see [LICENSE](LICENSE).
+
+`tools/sign-wgt.py` adapts the canonical XML layout of the Signing code from the open-source
+Apps2Samsung TV-Store signer (GPL-3.0-or-later, `tizen-app/service/signer.js`), with the digest and
+signature algorithms switched to SHA-256 for Tizen 2.4. The optional app packages are downloaded from
+the Apps2Samsung community catalog (catalog data CC BY-SA 4.0) and belong to their respective authors.
