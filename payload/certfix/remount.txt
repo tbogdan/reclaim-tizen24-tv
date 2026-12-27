@@ -1,0 +1,11 @@
+# These are now applied AUTOMATICALLY at boot by /opt/certfix/boot-fix.sh
+# (called from the replaced /opt/etc/parseinfo.sh -> AT-HUB.service).
+# Manual equivalents (root shell: sdb -s <serial> shell '0;vd_appinstall a a;<cmd>' with ${IFS} for spaces):
+mount --bind /opt/certfix/tizen /usr/share/cert-svc/certs/code-signing/tizen
+mount --bind /opt/certfix/fingerprint_list.xml /usr/share/wrt-engine/fingerprint_list.xml
+mount --bind /opt/certfix/ca/ca.pem /usr/share/cert/ca.pem
+mount --bind /opt/certfix/firstscreen/DAO.js /usr/apps/org.volt.firstscreen/bin/src_original/models/DAO.js
+mount --bind /opt/certfix/firstscreen/distribution.min.js /usr/apps/org.volt.firstscreen/bin/src_original/distribution.min.js
+rm -f /opt/dbspace/.pkgmgr_parser.db-journal /opt/dbspace/.webappservice.db-journal
+# boot-fix.sh also SIGSTOPs save_error_log (the CPU hog) once it appears.
+# /opt/etc/parseinfo.sh was replaced by an awk wrapper (the original was UEP-signed bash and cannot be edited).

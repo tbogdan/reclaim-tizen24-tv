@@ -1,0 +1,67 @@
+<CertificateSet>
+    <CertificateDomain name="tizen-developer"><!-- used to verify tizen widgets -->
+        <FingerprintSHA1>D4:C0:91:D8:DE:C4:16:D2:44:0E:AA:B6:E4:CD:F8:AD:6A:F4:36:4C</FingerprintSHA1><!-- tizen-developers-root.pem -->
+        <FingerprintSHA1>2B:A0:20:7D:40:90:1D:00:04:89:60:00:3B:DE:34:89:21:BE:D4:4F</FingerprintSHA1><!-- tizen-developer-root-ca.pem -->
+        <FingerprintSHA1>11:5C:9C:E1:56:83:7D:53:24:78:02:88:89:4C:ED:8C:2F:1F:BB:33</FingerprintSHA1><!-- VD_Developers_Root_Class.pem -->
+        <FingerprintSHA1>31:5C:5F:76:6C:2E:A4:4E:EF:3A:C1:76:9D:8D:58:57:E7:DA:60:0E</FingerprintSHA1><!-- Tizen_Developers_Root_Class.pem -->
+        <FingerprintSHA1>62:7D:A8:A0:3C:E9:50:6E:AE:E8:8B:3B:C1:7B:4F:C3:AD:0D:42:CC</FingerprintSHA1><!-- kit_dev_root.pem -->
+    </CertificateDomain>
+    <CertificateDomain name="tizen-public">
+        <FingerprintSHA1>7C:B9:B7:E9:2B:44:D1:D6:B1:A8:F9:4D:90:F9:C8:E2:D0:4C:FE:FF</FingerprintSHA1><!-- vd_store_test_public.pem -->
+        <FingerprintSHA1>96:A0:F4:31:5A:32:37:A6:60:9C:D1:E3:29:57:E4:92:E0:85:19:C3</FingerprintSHA1><!-- vd_store_public.pem -->
+        <FingerprintSHA1>3D:05:66:03:B9:63:AB:77:1B:71:C5:9B:CB:E9:DD:B1:46:AD:C5:FE</FingerprintSHA1><!-- vd_dev_public.pem -->
+        <FingerprintSHA1>42:E0:51:10:AC:72:E5:7F:BB:7D:20:26:D3:EB:EC:A6:73:2D:76:CD</FingerprintSHA1><!-- tizen_store_test_public.pem -->
+        <FingerprintSHA1>CE:47:ED:BF:C4:08:C2:B5:1F:92:F7:DB:10:1D:45:37:E1:E0:52:03</FingerprintSHA1><!-- tizen_store_public.pem -->
+        <FingerprintSHA1>3D:E1:74:38:61:02:51:0A:F6:DD:E1:D0:65:04:48:5B:CA:6B:81:76</FingerprintSHA1><!-- tizen_association_dev_public.pem -->
+        <FingerprintSHA1>A1:3F:15:2E:93:EB:80:36:F5:E0:BD:DA:8E:A5:4B:38:8A:6A:EB:E6</FingerprintSHA1><!-- tizen-public-class-root-authority.pem -->
+        <FingerprintSHA1>5A:C1:18:AC:6E:C7:EA:27:59:7D:5F:5A:1D:19:85:3D:A2:95:D5:18</FingerprintSHA1><!-- tizen-public-class-developer-root.pem -->
+        <FingerprintSHA1>04:C5:A6:1D:75:BB:F5:5C:0F:A2:66:F6:09:4D:9B:2B:5F:3B:44:AE</FingerprintSHA1><!-- tizen-distributor-root-ca-public.pem -->
+        <FingerprintSHA1>51:C7:B1:30:06:65:A6:56:AF:06:6B:E7:51:DD:9A:C7:16:86:A5:97</FingerprintSHA1><!-- VD_Verify_Distributor_Partner_Root_Class.pem -->
+        <FingerprintSHA1>FF:28:4A:58:FD:AC:63:D5:10:98:00:33:47:43:5C:23:63:43:3C:F0</FingerprintSHA1><!-- tizen_studio_root_public.pem -->
+    </CertificateDomain>
+    <CertificateDomain name="tizen-partner">
+        <FingerprintSHA1>7D:C5:97:19:71:F3:97:CC:3D:B2:72:4B:B6:C5:AB:3F:B0:37:C7:DE</FingerprintSHA1><!-- vd_store_test_partner.pem -->
+        <FingerprintSHA1>64:B0:70:D7:2C:B1:18:11:29:9E:7B:C7:88:37:79:63:C1:EF:27:77</FingerprintSHA1><!-- vd_store_partner.pem -->
+        <FingerprintSHA1>61:11:5A:D3:53:B9:21:7E:CA:CB:71:FD:17:26:7B:08:B9:E1:FB:5A</FingerprintSHA1><!-- vd_dev_partner.pem -->
+        <FingerprintSHA1>EA:CD:9D:63:FC:70:0E:EA:E2:76:60:65:29:09:62:0A:70:14:5D:3E</FingerprintSHA1><!-- tizen_store_test_partner.pem -->
+        <FingerprintSHA1>F7:7F:01:18:FE:88:AA:B2:B8:EF:80:CD:CB:54:81:39:B4:76:6A:28</FingerprintSHA1><!-- tizen_store_partner.pem -->
+        <FingerprintSHA1>5D:ED:DA:03:A7:36:51:70:19:2A:70:98:07:4D:65:2C:1C:39:ED:58</FingerprintSHA1><!-- tizen_association_dev_partner.pem -->
+        <FingerprintSHA1>94:A1:ED:C3:2F:CB:FD:6A:EE:3E:7E:1A:53:F1:55:34:36:01:E9:3F</FingerprintSHA1><!-- tizen-partner-class-root-authority.pem -->
+        <FingerprintSHA1>DE:F9:4F:17:12:3A:CD:0D:42:7B:A2:C8:95:42:67:2B:50:8F:B6:FF</FingerprintSHA1><!-- tizen-partner-class-developer-root.pem -->
+        <FingerprintSHA1>51:C7:B1:30:06:65:A6:56:AF:06:6B:E7:51:DD:9A:C7:16:86:A5:97</FingerprintSHA1><!-- VD_Verify_Distributor_Partner_Root_Class.pem -->
+        <FingerprintSHA1>4A:50:B0:B4:37:5B:62:D8:BA:36:26:13:02:98:8E:70:BB:EF:58:BC</FingerprintSHA1><!-- tizen_studio_root_partner.pem -->
+        <FingerprintSHA1>69:98:CD:60:02:65:78:1A:17:C7:0B:F4:06:DB:04:01:00:4D:72:3A</FingerprintSHA1><!-- kit_partner_root.pem -->
+    </CertificateDomain>
+    <CertificateDomain name="tizen-platform">
+        <FingerprintSHA1>52:F6:27:1A:F4:8D:A8:3D:E4:C1:25:A7:EB:7C:02:89:67:1C:45:60</FingerprintSHA1><!-- vd_store_test_platform.pem -->
+        <FingerprintSHA1>10:88:2D:DC:32:81:CE:2A:E3:2E:67:A5:68:FF:6D:BE:EA:95:7A:F5</FingerprintSHA1><!-- vd_store_platform.pem -->
+        <FingerprintSHA1>84:93:5B:DA:4C:BC:21:AD:46:5D:44:AB:67:A2:5A:BB:9E:D7:8A:9D</FingerprintSHA1><!-- vd_dev_platform.pem -->
+        <FingerprintSHA1>38:28:11:36:61:0E:8C:1C:94:A7:CE:9B:32:AC:B3:DB:A1:4F:75:59</FingerprintSHA1><!-- tizen_store_test_platform.pem -->
+        <FingerprintSHA1>C1:D3:A8:73:BD:1C:03:9B:F1:45:3C:0A:6C:63:F1:14:4A:2C:B9:7E</FingerprintSHA1><!-- tizen_store_platform.pem -->
+        <FingerprintSHA1>4C:5B:B3:20:DF:8C:8C:6F:81:57:90:F4:2C:15:E2:DF:DA:23:A1:66</FingerprintSHA1><!-- tizen_association_dev_platform.pem -->
+        <FingerprintSHA1>92:05:15:EE:A4:7A:EC:36:ED:41:9D:F8:F6:46:00:F4:A4:FB:16:74</FingerprintSHA1><!-- tizen-platform-class-root-authority.pem -->
+        <FingerprintSHA1>76:9F:5B:68:84:D0:21:92:5D:0C:1E:94:40:EC:D5:4E:21:2F:5A:43</FingerprintSHA1><!-- tizen-platform-class-developer-root.pem -->
+        <FingerprintSHA1>51:C7:B1:30:06:65:A6:56:AF:06:6B:E7:51:DD:9A:C7:16:86:A5:97</FingerprintSHA1><!-- VD_Verify_Distributor_Partner_Root_Class.pem -->
+    </CertificateDomain>
+    <CertificateDomain name="tizen-test">
+        <FingerprintSHA1>3D:05:66:03:B9:63:AB:77:1B:71:C5:9B:CB:E9:DD:B1:46:AD:C5:FE</FingerprintSHA1><!-- vd_dev_public.pem -->
+        <FingerprintSHA1>84:93:5B:DA:4C:BC:21:AD:46:5D:44:AB:67:A2:5A:BB:9E:D7:8A:9D</FingerprintSHA1><!-- vd_dev_platform.pem -->
+        <FingerprintSHA1>61:11:5A:D3:53:B9:21:7E:CA:CB:71:FD:17:26:7B:08:B9:E1:FB:5A</FingerprintSHA1><!-- vd_dev_partner.pem -->
+        <FingerprintSHA1>3D:E1:74:38:61:02:51:0A:F6:DD:E1:D0:65:04:48:5B:CA:6B:81:76</FingerprintSHA1><!-- tizen_association_dev_public.pem -->
+        <FingerprintSHA1>4C:5B:B3:20:DF:8C:8C:6F:81:57:90:F4:2C:15:E2:DF:DA:23:A1:66</FingerprintSHA1><!-- tizen_association_dev_platform.pem -->
+        <FingerprintSHA1>5D:ED:DA:03:A7:36:51:70:19:2A:70:98:07:4D:65:2C:1C:39:ED:58</FingerprintSHA1><!-- tizen_association_dev_partner.pem -->
+    </CertificateDomain>
+    <CertificateDomain name="tizen-verify">
+        <FingerprintSHA1>0C:41:30:67:A8:EB:30:26:F5:BE:C1:67:3D:2D:E3:BF:E5:21:C8:E8</FingerprintSHA1><!-- VD_Verify_Distributor_Public_Root_Class.pem -->
+        <FingerprintSHA1>90:7C:A1:63:68:C3:DE:B7:A6:07:B7:D1:A4:1C:7C:81:2F:AB:1E:4C</FingerprintSHA1><!-- VD_Verify_Distributor_Platform_Root_Class.pem -->
+        <FingerprintSHA1>51:C7:B1:30:06:65:A6:56:AF:06:6B:E7:51:DD:9A:C7:16:86:A5:97</FingerprintSHA1><!-- VD_Verify_Distributor_Partner_Root_Class.pem -->
+    </CertificateDomain>
+    <CertificateDomain name="tizen-store">
+        <FingerprintSHA1>96:A0:F4:31:5A:32:37:A6:60:9C:D1:E3:29:57:E4:92:E0:85:19:C3</FingerprintSHA1><!-- vd_store_public.pem -->
+        <FingerprintSHA1>10:88:2D:DC:32:81:CE:2A:E3:2E:67:A5:68:FF:6D:BE:EA:95:7A:F5</FingerprintSHA1><!-- vd_store_platform.pem -->
+        <FingerprintSHA1>64:B0:70:D7:2C:B1:18:11:29:9E:7B:C7:88:37:79:63:C1:EF:27:77</FingerprintSHA1><!-- vd_store_partner.pem -->
+        <FingerprintSHA1>CE:47:ED:BF:C4:08:C2:B5:1F:92:F7:DB:10:1D:45:37:E1:E0:52:03</FingerprintSHA1><!-- tizen_store_public.pem -->
+        <FingerprintSHA1>C1:D3:A8:73:BD:1C:03:9B:F1:45:3C:0A:6C:63:F1:14:4A:2C:B9:7E</FingerprintSHA1><!-- tizen_store_platform.pem -->
+        <FingerprintSHA1>F7:7F:01:18:FE:88:AA:B2:B8:EF:80:CD:CB:54:81:39:B4:76:6A:28</FingerprintSHA1><!-- tizen_store_partner.pem -->
+    </CertificateDomain>
+</CertificateSet>

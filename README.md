@@ -1,0 +1,390 @@
+# tv-root-kit
+
+**A rescue kit for a 2016 Samsung smart TV that Samsung stopped supporting.** Tested on the
+**UE32K5502AKXXH** (Tizen 2.4). The kit restores the parts of Smart Hub that still can be restored:
+Terms & Conditions, the Apps panel, the local app list and sideloading. It also installs a few
+apps that still work on this hardware.
+
+> **Research disclaimer — read this first.**
+> This repository is a **research exercise** on how a locked-down TV can be revived.
+> It comes with **no guarantee of any kind**. Running the scripts can **brick or break your TV**
+> (wrong firmware, wrong model, interrupted install, firmware update, anything). You run them
+> **at your own risk** and at your own responsibility. The authors are **not liable** for any
+> damage, data loss, lost warranty or anything else that follows from using this repository.
+> Do not run it unless you understand what it does. Tested on exactly one TV model and firmware.
+> Do not treat this as a product, a service, or a supported path.
+
+## The story
+
+In 2016 Samsung sold a lot of Smart TVs on Tizen 2.4, the UE32K5502 among them. The hardware is
+fine: the panel, the tuner, the HDMI inputs still work. The "smart" half did not age the same way.
+
+Samsung ended platform support for 2016 and earlier TVs. The app store stopped accepting updates
+for these sets years ago, and through 2025 and 2026 several broadcasters and streaming services
+withdrew their apps from Tizen 2.4 models. The Terms & Conditions backend that the TV still
+calls returns error **2014506-1**, so a factory reset or a fresh setup cannot get past the terms
+screen. The Apps panel loads forever or shows an error, because the server that used to feed it
+no longer answers for Tizen 2.4.
+
+A fully working smart TV turns into a very poor one: you cannot open Apps, cannot install anything,
+cannot even finish the first-run setup of Smart Hub.
+
+We think that once you buy a device, you should be able to keep using it. So this repository exists.
+
+## What this is
+
+A one-command kit that patches what is still patchable on the TV:
+
+- restores the **Terms & Conditions** acceptance, but only when the HDC database has no T&C rows yet:
+  if rows already exist they are left untouched. It inserts the 5 disclaimer rows (for the country you
+  pick) plus the vconf values
+- fixes the **Apps panel** so it opens directly on My Apps with the preinstalled apps visible
+- adds the **certificate trust** needed to install self-signed `.wgt` packages on Tizen 2.4 (the
+  Tizen Studio roots plus the kit's own root certificates, used to sign the apps locally)
+- adds the current **CA certificates** (add-only; the old ones stay)
+- installs a **boot hook** that re-applies the changes at every power-on
+- suppresses the two **"Unable to connect to the Samsung server"** popups shown at boot
+- optionally installs three **apps that still work**: StremioK, Tizen 2.4 Media Player, inet-speed
+  (downloaded from their pinned upstream release, SHA-256 checked, signed locally with the kit's own
+  certificate and registered in the app list using the DUID read from the TV at install time — no app
+  binaries and nothing device-specific are stored in this repo)
+- does basic **debloat / speedup** (stops a firmware daemon that burns two CPU cores and deletes
+  leftover SQLite journals that block app launches)
+- checks **MD5 sums** before applying every patch, so a different firmware is left alone instead of
+  being corrupted
+
+## Tested configuration
+
+| | |
+|---|---|
+| TV | **Samsung UE32K5502AKXXH** (UE32K5502, 2016, 32", 1920×1080) |
+| Platform | `16_HAWKM_FHD` |
+| Firmware | **T-HKMFKDEUC-1260.1** (build `rel-tztv-2.4-trunk2016-hawk-m-fhd_20220615.1`, 2022-06-14) |
+| Tizen | 2.4 |
+| **Tested operating system** | **macOS only** (Apple Silicon + Rosetta, Tizen Studio CLI 6.1, 2026-12-27) |
+| Other scripts included | Linux (`install.sh`) and Windows (`install.bat`) — **not tested** |
+
+**Any other model, firmware version or Tizen version is untested.** The kit asks for explicit
+confirmation if the model is not `16_HAWKM_FHD`, and it checks file MD5 sums against the tested
+firmware before patching. If a file does not match, that patch is skipped with a warning instead of
+being applied.
+
+## Requirements on the TV (minimum)
+
+1. **TV on, on the same network as your computer**, with a known IP address. Cable is recommended;
+   Wi-Fi works as well. Example: `192.168.1.100`.
+2. **Turn OFF Smart Security / the real-time scanner from the TV menu.** On our set:
+   `Settings → General → System Manager → Smart Security` → **OFF** (on some models: `Settings → Security`).
+   Smart Security Monitor blocked installations and killed the script during testing. Leave it off
+   while installing and afterwards.
+3. **Developer Mode ON** (needed to open the SDB port 26101). There are two ways:
+
+   **a) The way our test TV was enabled: Hyper UART, from the service (factory) menu.**
+   This is a different key combination from the usual Apps `12345` flow, and it is not the standard
+   user path:
+   - Put the TV in **standby**. On the physical remote press, in order:
+     **INFO → MENU → MUTE → POWER** (the sequence that worked on our UE32K5502; on some Samsung
+     remotes the alternative is **MUTE → 1 → 8 → 2 → POWER**). The TV turns on into the service menu.
+   - Navigate to **Control → Sub Option → Hyper UART** and set a number (1–10). On our TV the stored
+     value is **6** (`/opt/etc/HyperUART_IP_Addr` on the TV shows `6`).
+   - That is enough: the TV runs `/etc/HyperUART/huart0_ipsetting.sh` and
+     `/etc/HyperUART/sdbd_start.sh`, which
+     - brings up `huart0` at `192.168.250.250` (number 1 or 6), `192.168.250.251` (2 or 7),
+       `192.168.250.252` (3 or 8), `192.168.250.253` (4 or 9), `192.168.250.254` (5 or 10);
+     - sets `db/sdk/develop/mode = 2` and `db/sdk/develop/ip = 192.168.250.<N>` (numbers 1–5 map to
+       `.1`–`.5`, numbers 6–10 map to `.6`), i.e. the **developerIP** seen at
+       `http://<TV_IP>:8001/api/v2/` is fixed by the Hyper UART number;
+     - starts `sdbd`.
+   - For number **6** the TV expects the computer to be **`192.168.250.6`**. On our Mac we added that
+     address as an alias on the LAN interface (macOS: `sudo ifconfig en0 alias 192.168.250.6
+     255.255.255.0`; Linux: `sudo ip addr add 192.168.250.6/24 dev <iface>`). The TV answers SDB on
+     its normal IP (`<TV_IP>:26101`) but only accepts clients whose source address equals the
+     developerIP. This is why the kit ships a small relay (`tools/relay.py` / `tools/relay.ps1`): it binds
+     the outgoing connection to that address.
+   - The service menu route also contains the UART options (`RS-232 Jack`, `Ext Link Support`,
+     `USB Serial`, `Serial Log`, `Watchdog`, `Hyper UART`, `Hub`). Do **not** change Type, Tuner or
+     do a Factory Reset.
+
+   **b) The standard path (documented by Samsung, not what our test TV used):**
+   - On the TV: **Apps** → press digits **1-2-3-4-5** on the remote (opens Developer Mode / App
+     Settings; on some models: Apps → App Settings → Developer Mode)
+   - **Developer Mode: ON**, **Host PC IP** = IP address of the computer running this script
+   - **Fully restart the TV** (unplug it for 10 seconds)
+   - Verify: `http://<TV_IP>:8001/api/v2/` must contain `"developerMode": "1"`.
+
+   *T&C blocked on first install:* if the Apps screen is stuck on Terms & Conditions (error
+   2014506-1), option (b) is out of reach. That is exactly the situation we had: on our TV Developer
+   Mode was enabled through the service menu (option a), which does not depend on the Apps screen.
+
+4. *(Optional, not needed by the kit)* **Service menu details** (UART or recovery only):
+   - Enter from standby with **INFO → MENU → MUTE → POWER** (see above).
+   - Navigate: up/down selects a row, left/right changes a value. Exit: Return/Exit.
+   - `Control → Sub Option` (only if you want UART on the USB port): `RS-232 Jack` = **Debug**,
+     `EXT Link Support` = **ON**, `USB Serial` = **ON**, `Serial Log` = **ON**, `Watchdog` = **OFF**.
+     While set like this, that USB port no longer works as a USB port. Do **not** touch
+     Type / Tuner / Factory Reset.
+
+5. Network ports: TV **8001** (REST/SSAP) and **26101** (SDB).
+
+## Requirements on the computer
+
+- **macOS / Linux**: `bash` and `curl`. `sdb` is not shipped in this repository: if it is missing, the
+  script offers to download Tizen Studio CLI (web-cli, ~280 MB) for your OS:
+  - macOS: `https://download.tizen.org/sdk/Installer/tizen-studio_6.1/web-cli_Tizen_Studio_6.1_macos-64.bin`
+  - Linux: `https://download.tizen.org/sdk/Installer/tizen-studio_6.1/web-cli_Tizen_Studio_6.1_ubuntu-64.bin`
+- **Windows 10/11**: `curl.exe` and `tar.exe` (both built into Windows 10 1803 and later) and
+  `powershell.exe`. You need `sdb.exe` from Tizen Studio. If it is missing, `install.bat` offers to
+  download and run the CLI installer from
+  `https://download.tizen.org/sdk/Installer/tizen-studio_6.1/web-cli_Tizen_Studio_6.1_windows-64.exe`.
+  The Windows script is included for convenience and is **untested**.
+- `python3` is needed on macOS/Linux for two optional things: the small relay (`tools/relay.py`), when
+  the TV accepts only its configured developerIP address and that address belongs to your computer, and
+  for signing apps (`tools/sign-wgt.py`, pure Python, no extra modules). Windows uses
+  `tools/relay.ps1` for the relay and Python 3 for signing. With Hyper UART number 6 the address is
+  `192.168.250.6`; add it to the computer (see step 3a) and the kit connects by itself.
+
+## How to run
+
+macOS / Linux:
+
+```sh
+cd tv-root-kit
+./install.sh
+```
+
+Windows (Command Prompt):
+
+```bat
+cd tv-root-kit
+install.bat
+```
+
+You can preset values through environment variables:
+
+```sh
+TV_IP=192.168.1.100 SDB_BIN=/path/to/sdb ./install.sh
+```
+
+Windows: `set TV_IP=192.168.1.100` and/or `set SDB_BIN=C:\path\to\sdb.exe` before running `install.bat`.
+
+The script asks for the TV IP, checks the model and `developerMode`, connects with `sdb`, then asks
+`y/N` for the three optional apps. It prints a verification summary at the end.
+
+The installer is idempotent: running it again on an already patched TV goes through the steps,
+re-checks everything and reports OK.
+
+## What the installer asks and decides
+
+- **Every patch is opt-in.** The installer never applies a fix silently. Before anything is patched it
+  asks one question per problem, phrased around the symptom you would see on the TV:
+  - *Terms & Conditions: is the TV stuck on the Terms & Conditions screen (error 2014506-1)?*
+  - *Apps panel: does it stay on loading / show no apps / remote keys do nothing?*
+  - *Certificate errors: installing apps fails with 'invalid certification' or 118/120, or apps fail HTTPS?*
+  - *Startup popups: do one or two 'cannot connect to Samsung' popups appear at boot?*
+  - *Install StremioK / Tizen 2.4 Media Player / inet-speed?* (one question per app; downloads and
+    re-signs only the app you answer yes to)
+  - *Keep those fixes after every reboot (boot hook)?* (asked only if a trust or popup fix was chosen)
+  - *Debloat & speedup?*
+  If you answer no, that step is skipped (nothing is uploaded, downloaded or changed for it). The
+  final verification at the end is read-only.
+- **Installing apps requires the certificate trust fix.** The apps are downloaded unsigned from
+  upstream and signed locally with the kit's own certificate; the TV only accepts them when its trust
+  store contains the kit's root certificates. If you pick an app without the trust step, the installer
+  asks whether to apply the trust step first, and skips the app if you say no.
+- **Country (ISO alpha-2).** After connecting it prints the country code the TV reports and asks for the
+  country code to use (default = the TV's current code, e.g. `RO`). The input is validated against the
+  ISO 3166-1 alpha-2 list embedded in the script. The chosen code is used for the Terms & Conditions
+  rows (`countryCode`) and for `db/comss/countrycode`. A list of all accepted codes is in
+  `install.sh` / `install.bat` (`ISO_CODES`). The TV firmware does not store a single "available
+  countries" file; the alpha-2 codes are the ones its vconf accepts.
+- **Terms & Conditions are only added when they are missing.** If `table_home_data_disclaimer_info`
+  already has rows, the installer prints them and does **not** modify the database.
+- **DUID is read from the TV** (`vconftool get db/comss/hwduid`) when an app is registered in
+  `widgetinfo`; the SQL templates contain a `__DUID__` placeholder and nothing device-specific is
+  kept in the repository.
+- **Hyper UART / developerIP is not hardcoded.** The addresses are read from the TV
+  (`/api/v2` `developerIP`, plus `/opt/etc/HyperUART_IP_Addr` and `db/sdk/develop/ip` printed by the
+  root check). All Hyper UART numbers and their addresses are listed in step 3a above.
+
+## What gets verified before anything is patched
+
+Every patch that overwrites or bind-mounts a TV file checks the current file first against the
+tested firmware (MD5 checksums baked into the scripts):
+
+| Patch | Check |
+|---|---|
+| Apps panel (`/opt/down/panels/apps/src`) | MD5 of `src_original/app.js` and `distribution.min.js`; payload files are checked too. Mismatch → **skipped** with a warning |
+| firstscreen popup fix | MD5 of `DAO.js` and `distribution.min.js` (accepts either the original or the already-patched file); mismatch → not mounted, boot-fix will not mount it |
+| `fingerprint_list.xml` | MD5 of the TV file (original firmware, earlier kit version or current kit version) and of the payload copy; mismatch → not mounted |
+| `/opt/etc/parseinfo.sh` (boot hook) | MD5 must be the known original (or already replaced). Mismatch → boot hook is not installed, everything else continues |
+| T&C database | schema of `table_home_data_disclaimer_info` must contain `isAgreementPut` and `countryCode`; mismatch → skipped |
+| HDC / apps DB fixes | row counts / already-agreed checks before writing |
+| Optional apps | SHA-256 of the downloaded upstream `.wgt` must match the pinned value before anything is signed; `wrt-installer` must report `installation was successful` before the app is registered in the app list; otherwise nothing is registered |
+
+Before changing files the kit also keeps backups in `/opt/backup/tv-root-kit/` on the TV
+(`ca-certificate.crt.orig`, `parseinfo.sh.orig`, `webappservice.db.orig`).
+
+## How root is obtained
+
+`sdb shell` is blocked on this TV (`closed`) and `sdb root on` does not work. But
+`sdb shell '0;vd_appinstall a a;<cmd>'` is accepted: `sdbd` validates only the first token
+(`vd_appinstall`, a whitelisted command) and the rest of the line runs in the system shell as
+**uid=0(root), SMACK context `sdbd`**.
+
+Scripts on disk are protected by UEP ("file is NOT signed"), so the kit pushes a script and runs it
+through `awk -f runner.awk` → `bash -c ". /tmp/rkit-stage.sh"`; sourcing through `-c` is allowed.
+
+**Security:** while Developer Mode is ON and port 26101 is reachable, anybody arriving from the
+configured Host PC IP can get root the same way. Turn Developer Mode OFF when you are done with
+shell access.
+
+## Reboot
+
+- On this TV `systemctl reboot` may leave the screen black. Unplug the TV for about 10 seconds and
+  plug it back in.
+- After every boot `/opt/certfix/boot-fix.sh` (started from the replaced `/opt/etc/parseinfo.sh` via
+  `AT-HUB.service`) re-applies the bind mounts, removes stale SQLite journals and stops
+  `save_error_log` again. You do not need to run anything by hand.
+- Check `/opt/certfix/boot-fix.log` on the TV to see the boot hook working.
+
+## What is changed on the TV
+
+- `/opt/usr/apps/org.tizen.homedatacontrol-service/data/data.db`: 5 Terms & Conditions rows
+- vconf: `db/comss/modelid`, `db/comss/countrycode`,
+  `db/menu/smart_hub/homedatacontrol/defaultdisclaimeragree`
+- `/opt/down/panels/apps/src/app.js` and `distribution.min.js` (Apps panel patch; the original stays
+  in `/usr/apps/org.volt.apps/src_original`)
+- `/opt/dbspace/.webappservice.db`: `widgetinfo.is_need_reset=0`, plus `widgetinfo` rows for
+  installed apps
+- `/opt/certfix/`: added certificates, `fingerprint_list.xml`, `ca.pem`, `boot-fix.sh`,
+  `parseinfo-orig.sh`, `ca/newcerts/`, `firstscreen/` patches, `newcerts-links.txt`, `remount.txt`
+- `/opt/share/ca-certificates/ca-certificate.crt` (276 certificates), `/opt/etc/ssl/certs/` (+84
+  symlinks), `/usr/share/cert/ca.pem` (335 certificates, bind mount)
+- `/usr/share/cert-svc/certs/code-signing/tizen/` and `/usr/share/wrt-engine/fingerprint_list.xml`
+  (bind mounts; the old certificates are kept)
+- `/usr/apps/org.volt.firstscreen/bin/src_original/{models/DAO.js,distribution.min.js}` (bind mount
+  with suppressed popups)
+- `/opt/etc/parseinfo.sh`: replaced by an `awk` wrapper; original saved in
+  `/opt/backup/tv-root-kit/parseinfo.sh.orig`
+- backups: `/opt/backup/tv-root-kit/`
+
+Minimal rollback: `cp /opt/backup/tv-root-kit/parseinfo.sh.orig /opt/etc/parseinfo.sh` removes the
+boot hook; then unmount the bind mounts and delete `/opt/certfix`.
+
+## Debloat and speedup
+
+What the kit does:
+
+- **`save_error_log`** — a firmware daemon that burns two CPU cores (over 300k ticks measured).
+  `boot-fix.sh` sends it `SIGSTOP` at boot; the installer does the same right away. Measured
+  effect: CPU busy 76% → about 5%.
+- **SQLite journals with the wrong SMACK label** — `wrt-installer` leaves
+  `/opt/dbspace/.pkgmgr_parser.db-journal` owned by the `wrt-installer` label, which blocks every
+  app that reads the package database (YouTube was one). The boot hook deletes it; the installer
+  deletes it after every install.
+- **Leftover `FreeMyTVio`** from testing is uninstalled.
+
+What you can do on top of that:
+
+- Do not keep many apps in the background. Each WebProcess costs 50–200 MB.
+- Hide apps you never use without deleting them:
+  `sqlite3 /opt/dbspace/.webappservice.db "UPDATE widgetinfo SET is_hidden=1 WHERE id='<pkg>';"`
+  then `rm -f /opt/dbspace/.webappservice.db-journal`.
+- Keep Smart Security Monitor off.
+- Do **not** update the firmware. An update can close the `vd_appinstall` hole and reset everything.
+- Turn Developer Mode off once you no longer need SDB.
+- Do not run heavy apps at the same time; 1.1 GB RAM and four cores is all this TV has.
+
+## Known limitations
+
+- Tizen 2.4 ships an old WebKit (ES5). Modern web apps do not run: AIOStreams throws
+  `SyntaxError: Unexpected token '='`, Stremio-Tizen4 shows a black screen. Use the legacy builds:
+  StremioK, Tizen 2.4 Media Player, TizenTube 2.4 Native.
+- The stock YouTube app says it is too old (YouTube backend). TizenTube 2.4 Native works.
+- e-Manual opens with a "Country folder does not exist" dialog (the image lacks that folder).
+- The official Plex app has no public `.wgt`; StremioK covers Plex libraries.
+- `wascmd` and `tizen install` still reject our WGTs with 118/120. The kit uses `wrt-installer`.
+- Developer Mode stays on after installation.
+- The bind mounts live in RAM. The boot hook re-applies them at every boot.
+
+## Kit contents
+
+```
+install.sh                     main installer (macOS / Linux)
+install.bat                    main installer (Windows; untested)
+tools/relay.py                 TCP relay used by install.sh (source = Host PC IP)
+tools/relay.ps1                same relay for Windows
+tools/sign-wgt.py              WGT signer (SHA-256, pure Python; used for the optional apps)
+payload/certfix/               copied to /opt/certfix (tizen/ incl. the kit roots, ca/, firstscreen/,
+                               fingerprint_list.xml, boot-fix.sh, parseinfo-orig.sh, newcerts-links.txt,
+                               remount.txt)
+payload/panel/                 app.js + distribution.min.js (Apps panel patch)
+payload/parseinfo.sh           awk wrapper for /opt/etc/parseinfo.sh
+payload/rkit-run.awk           awk bridge that sources /tmp/rkit-stage.sh as bash
+payload/sign/                  kit signing material: author + distributor key/cert (PEM) for the WGT signer
+payload/sql/                   hdc_disclaimer.sql + ws_*.sql
+payload/stages/                per-step root scripts (verification + patch logic) shared by all installers
+```
+
+## Signing
+
+No app binaries are stored in this repository. The three optional apps are downloaded from their
+pinned upstream release when you choose them, checked against a pinned SHA-256, and signed locally:
+
+- `tools/sign-wgt.py` (pure Python, no modules beyond the standard library) builds
+  `author-signature.xml` + `signature1.xml` — W3C XML Signature with a SHA-256 digest per file, the
+  SignatureProperties object digested under c14n11, and SignedInfo signed with RSA-SHA256. Tizen 2.4
+  only accepts SHA-256/SHA-1 signatures (SHA-512 fails with `install failed[118]`). The canonical XML
+  layout is adapted from the open-source Apps2Samsung TV-Store signer (GPL-3.0-or-later); the
+  algorithms are switched to SHA-256.
+- The signing material lives in `payload/sign/`:
+  - `author.key` / `author.pem` — author certificate: `CN=Kit Author`, self-signed chain under `Kit Developer Root`.
+  - `distributor.key` / `distributor.pem` — distributor (partner-level) certificate: `CN=Kit Partner Signer`,
+    chain under `Kit Partner Root`.
+  - Both roots are shipped as `payload/certfix/tizen/kit_dev_root.pem` and `kit_partner_root.pem`, and
+    their SHA-1 fingerprints are added to `fingerprint_list.xml` (`tizen-developer` and `tizen-partner`
+    domains). The installer copies them to the TV (`/opt/certfix/tizen`, bind-mounted over
+    `/usr/share/cert-svc/certs/code-signing/tizen` and `/usr/share/wrt-engine/fingerprint_list.xml`).
+- **These keys are public test keys**, the same way Tizen Studio ships its own distributor `.p12`
+  files in the SDK. Anyone with this repository can sign packages that this TV will accept while the
+  trust store fix is active. Do not treat them as secrets.
+
+Upstream provides no signature: the Apps2Samsung bundles ship unsigned `.wgt` files, and their README
+tells each user to make their own Samsung/Tizen certificate (Tizen Studio's Certificate Manager).
+The kit replaces that step with its own signer and certificate authority — no Tizen Studio needed.
+
+## Sources for the backstory
+
+- Samsung developer documentation on Smart TV model groups and platform versions (2015–2016 sets ship
+  Tizen 2.3 / 2.4): https://developer.samsung.com/smarttv/develop/getting-started/smarttv-groups.html
+- Public support pages of several broadcasters and streaming services (2025–2026) announcing that their
+  apps no longer support 2015–2016 Samsung TVs.
+- Tizen community forum threads (2022) about Samsung no longer accepting Store apps for 2015/2016 sets.
+
+## Where the optional apps come from
+
+All three packages come from the community-maintained Apps2Samsung package collection on GitHub.
+The packages there are **unsigned** — the collection's README states that you need to make a
+Samsung/Tizen certificate (Certificate Manager) to run them — so the kit verifies their SHA-256 and
+signs them locally before installing. Nothing is downloaded unless you answer yes to that app:
+
+- **StremioK** — upstream `Kepler75/StremioK` tag `v2.5.1`, commit
+  `81fc1b585972e2d6d106799e7e4dd92e419bed71` (2026-12-27); bundle `community-1341`;
+  package: https://github.com/Apps2Samsung/tizen-community-packages/releases/download/community-1341/StremioK.wgt
+  (SHA-256 `0c65585d4f33c24c2ab3d86f070b62373aad2cd0642b13430a52767653c618d2`)
+- **Tizen 2.4 Media Player** — upstream `numbereleven-a/Tizen2.4-Media-Player` tag `v1.0`, commit
+  `7a3ae64cb15b7ca12f9136cfa78637fa2680eca9` (2026-12-26); bundle `community-1314`;
+  package: https://github.com/Apps2Samsung/tizen-community-packages/releases/download/community-1314/Tizen24MediaPlayer.wgt
+  (SHA-256 `38998474261ed63ef1aee7176fca261c25487bab1afdea2914bb0ec3edceee4b`)
+- **inet-speed** — upstream `numbereleven-a/inet-speed-old-tizen` tag `v1.2.0`, commit
+  `dffa6499ee823f3e30fc2c6ee5b5d1551e964b25` (2026-12-24); bundle `community-1266`;
+  package: https://github.com/Apps2Samsung/tizen-community-packages/releases/download/community-1266/inet-speed-old-tizen.wgt
+  (SHA-256 `4a39687fcf57f417e3e259d41f5975b09e16102346f26ef173015a2c16d1e463`)
+
+Each download URL is pinned to the bundle release that contains that upstream commit; the SHA-256
+check in the installer makes the pin exact.
+
+If an app is already installed on the TV with a different author certificate (for example from an
+earlier build signed with Tizen Studio), the TV refuses to update it (`install failed[118, -12]`).
+Remove the old copy first (`/usr/bin/wrt-installer -un <package>` on the TV) and install again — its
+settings are lost.

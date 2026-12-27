@@ -1,0 +1,359 @@
+@echo off
+rem tv-root-kit / install.bat  (Windows 10/11)
+rem Root + patches + optional apps for Samsung UE32K5502 (Tizen 2.4, 16_HAWKM_FHD)
+rem Tested ONLY on: UE32K5502AKXXH / T-HKMFKDEUC-1260.1 - and the test was done on macOS; Windows is untested.
+rem Every patch is optional and applied only after you answer the question about it.
+setlocal EnableExtensions EnableDelayedExpansion
+
+title tv-root-kit
+set "KIT=%~dp0"
+if "%KIT:~-1%"=="\" set "KIT=%KIT:~0,-1%"
+set "PAYLOAD=%KIT%\payload"
+set "STAGES=%PAYLOAD%\stages"
+set "TMP=%TEMP%\tv-root-kit"
+if not exist "%TMP%" mkdir "%TMP%"
+if not defined TV_IP set "TV_IP=192.168.1.100"
+set "SDB="
+set "SERIAL="
+set "DEV_IP="
+set "MODEL="
+set "DEVMODE="
+set "PY="
+
+echo ==============================================================
+echo  tv-root-kit - Samsung UE32K5502 (Tizen 2.4, 16_HAWKM_FHD)
+echo  tested on: UE32K5502AKXXH / T-HKMFKDEUC-1260.1 (2026-12-27)
+echo  this Windows script is UNTESTED (reference platform: macOS)
+echo ==============================================================
+
+rem ---------- 0. dependencies ----------
+where curl.exe >nul 2>&1
+if errorlevel 1 (
+  echo [ERROR] curl.exe not found. Install curl ^(Windows 10 1803+ includes it^), then re-run.
+  goto :fail
+)
+if defined SDB_BIN if exist "%SDB_BIN%" set "SDB=%SDB_BIN%"
+if not defined SDB for /f "delims=" %%i in ('where sdb.exe 2^>nul') do if not defined SDB set "SDB=%%i"
+if not defined SDB if exist "%USERPROFILE%\tizen-studio\tools\sdb.exe" set "SDB=%USERPROFILE%\tizen-studio\tools\sdb.exe"
+if not defined SDB (
+  echo.
+  echo sdb.exe ^(Tizen Smart Development Bridge^) not found.
+  set "ANS="
+  set /p "ANS=Download and install Tizen Studio CLI for Windows (~295 MB) from download.tizen.org? [y/N]: "
+  if /i "!ANS!"=="y" (
+     echo Downloading web-cli (this can take a while)...
+     curl.exe --fail -L -o "%TMP%\web-cli.exe" "https://download.tizen.org/sdk/Installer/tizen-studio_6.1/web-cli_Tizen_Studio_6.1_windows-64.exe"
+     if errorlevel 1 echo [WARN] download failed
+     if exist "%TMP%\web-cli.exe" (
+       echo Running the Tizen Studio CLI installer. Install it to %USERPROFILE%\tizen-studio
+       start /wait "" "%TMP%\web-cli.exe" --accept-license "%USERPROFILE%\tizen-studio"
+       if exist "%USERPROFILE%\tizen-studio\tools\sdb.exe" set "SDB=%USERPROFILE%\tizen-studio\tools\sdb.exe"
+     )
+  )
+)
+if not defined SDB (
+  echo [ERROR] sdb.exe is required. Install Tizen Studio CLI or set SDB_BIN=C:\path\to\sdb.exe and re-run.
+  goto :fail
+)
+echo   OK sdb: %SDB%
+
+if not defined TV_IP set "TV_IP=192.168.1.100"
+if not defined NOASK set /p "TV_IP=TV IP address [%TV_IP%]: "
+if not defined TV_IP set "TV_IP=192.168.1.100"
+
+rem ---------- 1. TV API ----------
+echo.
+echo == 1. Checking TV at http://%TV_IP%:8001/api/v2/
+if exist "%TMP%\api.txt" del /q "%TMP%\api.txt"
+powershell -NoProfile -Command "try { $d=(Invoke-RestMethod -UseBasicParsing -TimeoutSec 6 'http://%TV_IP%:8001/api/v2/').device; Write-Output ('MODEL='+$d.model); Write-Output ('MODNAME='+$d.modelName); Write-Output ('DEVMODE='+$d.developerMode); Write-Output ('DEV_IP='+$d.developerIP); Write-Output ('COUNTRY='+$d.countryCode) } catch { }" > "%TMP%\api.txt" 2>nul
+for /f "usebackq tokens=1,* delims==" %%a in ("%TMP%\api.txt") do set "%%a=%%b"
+if not defined MODEL (
+  echo [ERROR] No response from http://%TV_IP%:8001/api/v2/ - is the TV on? same network? correct IP?
+  goto :fail
+)
+echo   OK TV API reachable
+echo   TV: modelName=%MODNAME% model=%MODEL% country=%COUNTRY% developerMode=%DEVMODE% developerIP=%DEV_IP%
+if not "%MODEL%"=="16_HAWKM_FHD" (
+  echo   ! This is not the tested model ^(16_HAWKM_FHD^). The kit is tested ONLY on UE32K5502 / T-HKMFKDEUC-1260.1.
+  set "ANS="
+  set /p "ANS=Continue anyway? [y/N]: "
+  if /i not "!ANS!"=="y" goto :abort
+)
+if not "%DEVMODE%"=="1" (
+  echo.
+  echo   Developer Mode is OFF on the TV. Two ways to enable it ^(README.md section 3^):
+  echo     A^) Service menu ^(Hyper UART^) - how the test TV was enabled, works even if Apps is blocked:
+  echo        - TV in standby, remote: INFO -^> MENU -^> MUTE -^> POWER ^(alt: MUTE -^> 1 -^> 8 -^> 2 -^> POWER^)
+  echo        - Control -^> Sub Option -^> Hyper UART = number 1..10 ^(our TV: 6^)
+  echo        - the TV sets developerIP 192.168.250.N and starts sdbd; give this PC that address, run again
+  echo     B^) Standard: Apps -^> 1-2-3-4-5 -^> Developer Mode ON -^> Host PC IP = this computer -^> reboot
+  goto :fail
+)
+echo   OK developerMode=1
+
+rem ---------- 2. sdb connection ----------
+echo.
+echo == 2. Connecting sdb
+"%SDB%" connect %TV_IP%:26101 > "%TMP%\conn.txt" 2>&1
+findstr /i /c:"failed" "%TMP%\conn.txt" >nul
+if errorlevel 1 set "SERIAL=%TV_IP%:26101"
+if not defined SERIAL (
+  echo   ! direct connection failed ^(TV only accepts connections from Host PC IP = %DEV_IP%^)
+  powershell -NoProfile -Command "(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue).IPAddress" > "%TMP%\ips.txt" 2>nul
+  findstr /x /c:"%DEV_IP%" "%TMP%\ips.txt" >nul
+  if not errorlevel 1 (
+    start "" /b powershell -NoProfile -ExecutionPolicy Bypass -File "%KIT%\tools\relay.ps1" -ListenPort 26199 -TvIp %TV_IP% -TvPort 26101 -SourceIp %DEV_IP%
+    timeout /t 2 /nobreak >nul
+    "%SDB%" connect 127.0.0.1:26199 >nul 2>&1
+    "%SDB%" devices 2>nul | findstr /c:"127.0.0.1:26199" >nul
+    if not errorlevel 1 set "SERIAL=127.0.0.1:26199"
+  )
+)
+if not defined SERIAL (
+  echo [ERROR] Cannot connect via sdb. Set Developer Mode -^> Host PC IP ^(to this PC's IP^), restart the TV, or check port 26101.
+  goto :fail
+)
+echo   OK sdb serial: %SERIAL%
+
+echo.
+echo == 3. Root shell
+if not exist "%PAYLOAD%\rkit-run.awk" (
+  echo [ERROR] payload\rkit-run.awk missing
+  goto :fail
+)
+"%SDB%" -s %SERIAL% push "%PAYLOAD%\rkit-run.awk" /tmp/rkit-run.awk >nul 2>&1
+call :stage 00-id.sh
+type "%TMP%\rk_out.txt"
+findstr /c:"uid=0(root)" "%TMP%\rk_out.txt" >nul
+if errorlevel 1 (
+  echo [ERROR] No root via bridge ^(id != uid=0^)
+  goto :fail
+)
+echo   OK root shell ^(uid=0^) via vd_appinstall bridge
+
+rem ---------- questions BEFORE anything is patched ----------
+echo.
+echo == 4. What should be patched? ^(answer y only for the problems you actually see on the TV^)
+set "DO_TC="
+set "DO_PANEL="
+set "DO_TRUST="
+set "DO_FS="
+set "DO_BOOT="
+set "DO_DEBL="
+set "DO_STREMIOK="
+set "DO_MEDIA="
+set "DO_INET="
+call :ask "Terms & Conditions: is the TV stuck on the Terms & Conditions screen (error 2014506-1)? Patch the T&C database?"
+if not errorlevel 1 set "DO_TC=1"
+call :ask "Apps panel: does it stay on loading / show no apps / remote keys do nothing? Patch the Apps panel?"
+if not errorlevel 1 set "DO_PANEL=1"
+call :ask "Certificate errors: installing apps fails with 'invalid certification' or 118/120? Apply the certificate trust store + CA update?"
+if not errorlevel 1 set "DO_TRUST=1"
+call :ask "Startup popups: do one or two 'cannot connect to Samsung' popups appear at boot? Suppress them?"
+if not errorlevel 1 set "DO_FS=1"
+call :ask "Install StremioK (Stremio client)? (downloads the upstream package, verifies sha256, re-signs it locally and installs it)"
+if not errorlevel 1 set "DO_STREMIOK=1"
+call :ask "Install Tizen 2.4 Media Player (local/USB player)? (downloads the upstream package, verifies sha256, re-signs it locally and installs it)"
+if not errorlevel 1 set "DO_MEDIA=1"
+call :ask "Install inet-speed (internet speed / DNS test)? (downloads the upstream package, verifies sha256, re-signs it locally and installs it)"
+if not errorlevel 1 set "DO_INET=1"
+if defined DO_STREMIOK goto :q_trust_for_apps
+if defined DO_MEDIA goto :q_trust_for_apps
+if defined DO_INET goto :q_trust_for_apps
+goto :q_after_apps
+:q_trust_for_apps
+if defined DO_TRUST goto :q_after_apps
+echo   ! Installing apps needs the certificate trust fix: it adds the kit's own root certificate to the TV.
+call :ask "Apply the certificate trust store + CA update now (required for apps)?"
+if not errorlevel 1 set "DO_TRUST=1"
+if errorlevel 1 (
+  echo   ! apps skipped: they need the certificate trust fix
+  set "DO_STREMIOK="
+  set "DO_MEDIA="
+  set "DO_INET="
+)
+:q_after_apps
+if defined DO_TRUST goto :q_boot
+if defined DO_FS goto :q_boot
+goto :q_debloat
+:q_boot
+call :ask "Keep those fixes after every reboot (boot hook in /opt/etc/parseinfo.sh)?"
+if not errorlevel 1 set "DO_BOOT=1"
+:q_debloat
+call :ask "Debloat & speedup: remove leftover test app and stop the save_error_log CPU hog?"
+if not errorlevel 1 set "DO_DEBL=1"
+
+rem ---------- country (only when T&C are patched) ----------
+set "COUNTRY="
+set "NEED_PAYLOAD="
+if defined DO_TC goto :ask_country
+goto :after_country
+:ask_country
+echo.
+echo == 5. Country for Terms & Conditions
+set "ISO_CODES=AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW"
+set "DEF_CC=%COUNTRY%"
+if not defined DEF_CC set "DEF_CC=RO"
+set "COUNTRY="
+set /p "COUNTRY=ISO alpha-2 country code for Terms & Conditions / region [%DEF_CC%]: "
+if not defined COUNTRY set "COUNTRY=%DEF_CC%"
+echo %ISO_CODES% | findstr /c:" %COUNTRY% " >nul
+if errorlevel 1 (
+  echo [ERROR] Invalid ISO country code: %COUNTRY%
+  goto :fail
+)
+echo   OK country: %COUNTRY%
+> "%TMP%\kit-params.sh" echo COUNTRY=%COUNTRY%
+:after_country
+if defined DO_TC set "NEED_PAYLOAD=1"
+if defined DO_PANEL set "NEED_PAYLOAD=1"
+if defined DO_TRUST set "NEED_PAYLOAD=1"
+if defined DO_FS set "NEED_PAYLOAD=1"
+if defined DO_BOOT set "NEED_PAYLOAD=1"
+if defined DO_STREMIOK set "NEED_PAYLOAD=1"
+if defined DO_MEDIA set "NEED_PAYLOAD=1"
+if defined DO_INET set "NEED_PAYLOAD=1"
+
+if not defined NEED_PAYLOAD goto :after_payload
+rem ---------- payload ----------
+echo.
+echo == 6. Uploading payload to the TV
+where tar.exe >nul 2>&1
+if errorlevel 1 (
+  echo [ERROR] tar.exe not found ^(Windows 10 1803+ includes it^).
+  goto :fail
+)
+pushd "%PAYLOAD%"
+tar.exe -czf "%TMP%\payload.tgz" .
+popd
+"%SDB%" -s %SERIAL% push "%TMP%\payload.tgz" /tmp/kit-payload.tgz >nul 2>&1
+call :stage 01-extract.sh
+if not exist "%TMP%\kit-params.sh" > "%TMP%\kit-params.sh" echo COUNTRY=
+"%SDB%" -s %SERIAL% push "%TMP%\kit-params.sh" /tmp/kit-params.sh >nul 2>&1
+:after_payload
+
+rem ---------- selected steps ----------
+if not defined DO_TC goto :skip_tc
+echo.
+echo == 7. Terms ^& Conditions ^(HDC DB + vconf^)
+call :stage 02-tc.sh
+:skip_tc
+if not defined DO_PANEL goto :skip_panel
+echo.
+echo == 8. Apps panel patch ^(with md5 compatibility checks^)
+call :stage 03-panel.sh
+:skip_panel
+if not defined DO_TRUST goto :skip_trust
+echo.
+echo == 9. Certificate trust store + CA update ^(with md5 compatibility checks^)
+call :stage 04-trust.sh
+:skip_trust
+if not defined DO_FS goto :skip_fs
+echo.
+echo == 10. Startup popup suppression
+call :stage 05-firstscreen.sh
+:skip_fs
+if not defined DO_BOOT goto :skip_boot
+echo.
+echo == 11. Boot hook ^(persist after reboot^)
+call :stage 06-boothook.sh
+:skip_boot
+
+rem ---------- optional apps ----------
+if not defined DO_STREMIOK goto :skip_app1
+call :install_app "StremioK" "https://github.com/Apps2Samsung/tizen-community-packages/releases/download/community-1341/StremioK.wgt" "0c65585d4f33c24c2ab3d86f070b62373aad2cd0642b13430a52767653c618d2" ws_StremioK01.sql 10-app-StremioK01.sh
+:skip_app1
+if not defined DO_MEDIA goto :skip_app2
+call :install_app "Tizen 2.4 Media Player" "https://github.com/Apps2Samsung/tizen-community-packages/releases/download/community-1314/Tizen24MediaPlayer.wgt" "38998474261ed63ef1aee7176fca261c25487bab1afdea2914bb0ec3edceee4b" ws_Tzn24MedPl.sql 11-app-Tzn24MedPl.sh
+:skip_app2
+if not defined DO_INET goto :skip_app3
+call :install_app "inet-speed" "https://github.com/Apps2Samsung/tizen-community-packages/releases/download/community-1266/inet-speed-old-tizen.wgt" "4a39687fcf57f417e3e259d41f5975b09e16102346f26ef173015a2c16d1e463" ws_InetSpd001.sql 12-app-InetSpd001.sh
+:skip_app3
+
+if not defined DO_DEBL goto :skip_debl
+echo.
+echo == 12. Debloat ^& speedup
+call :stage 07-debloat.sh
+:skip_debl
+
+rem ---------- final verification ----------
+echo.
+echo == Final verification ^(read-only^)
+call :stage 08-verify.sh
+
+echo.
+echo == Done.
+echo   - The TV can stay with Developer Mode ON ^(needed for sdb/root^).
+echo   - On every boot ^(if the boot hook was installed^), boot-fix.sh re-applies the mounts, deletes the journals and stops save_error_log.
+echo   - If `systemctl reboot` leaves the screen black: unplug the TV for ~10s.
+echo   - Backup/restore of modified files: /opt/backup/tv-root-kit/ ^(on the TV^). Details: README.md
+exit /b 0
+
+rem ================= subroutines =================
+:ask
+rem %~1 = question; returns errorlevel 0 for yes
+set "ANS="
+set /p "ANS=%~1 [y/N]: "
+if /i "!ANS!"=="y" exit /b 0
+if /i "!ANS!"=="yes" exit /b 0
+exit /b 1
+
+:stage
+rem %1 = stage script name in payload\stages (runs as root on the TV via the awk bridge)
+"%SDB%" -s %SERIAL% push "%STAGES%\%~1" /tmp/rkit-stage.sh >nul 2>&1
+"%SDB%" -s %SERIAL% shell "0;vd_appinstall a a;awk${IFS}-f${IFS}/tmp/rkit-run.awk" > "%TMP%\rk_out.txt" 2>&1
+type "%TMP%\rk_out.txt"
+findstr /b /c:"RKIT_RC=0" "%TMP%\rk_out.txt" >nul
+if errorlevel 1 echo   ! stage %~1 returned non-zero
+goto :eof
+
+:install_app
+rem %1 label, %2 url, %3 sha256, %4 sql file, %5 stage script
+echo.
+echo == App: %~1
+echo   Downloading the upstream package ^(pinned release URL^)...
+curl.exe --fail -L -s -S -o "%TMP%\app.wgt" "%~2"
+if errorlevel 1 (
+  echo   ! download failed
+  goto :eof
+)
+powershell -NoProfile -Command "(Get-FileHash -Algorithm SHA256 -LiteralPath '%TMP%\app.wgt').Hash.ToLower()" > "%TMP%\app.sha" 2>nul
+set "GOT="
+set /p GOT=<"%TMP%\app.sha"
+if /i not "!GOT!"=="%~3" (
+  echo   ! SHA-256 mismatch ^(got !GOT!^) - NOT installing
+  goto :eof
+)
+echo   OK upstream package downloaded, sha256 verified
+if not defined PY (
+  where python >nul 2>&1
+  if not errorlevel 1 set "PY=python"
+)
+if not defined PY (
+  where py >nul 2>&1
+  if not errorlevel 1 set "PY=py -3"
+)
+if not defined PY (
+  echo   ! python3 not found - needed to sign the app; install Python 3 and re-run
+  goto :eof
+)
+echo   The upstream package is unsigned; signing it locally with the kit's certificate ^(SHA-256^)...
+%PY% "%KIT%\tools\sign-wgt.py" --wgt "%TMP%\app.wgt" --out "%TMP%\signed.wgt"
+if errorlevel 1 (
+  echo   ! signing failed - not installed
+  goto :eof
+)
+echo   OK signed
+"%SDB%" -s %SERIAL% push "%TMP%\signed.wgt" /tmp/kit-app.wgt >nul 2>&1
+"%SDB%" -s %SERIAL% push "%PAYLOAD%\sql\%~4" /tmp/kit-app.sql >nul 2>&1
+call :stage %~5
+goto :eof
+
+:abort
+echo Aborted.
+exit /b 1
+
+:fail
+echo.
+echo FAILED.
+exit /b 1
