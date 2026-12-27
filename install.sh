@@ -3,12 +3,13 @@
 # Root + patches + optional apps for Samsung UE32K5502 (Tizen 2.4, 16_HAWKM_FHD, T-HKMFKDEUC-1260.1)
 # Tested ONLY on: UE32K5502AKXXH / 16_HAWKM_FHD / T-HKMFKDEUC-1260.1 (see README.md)
 # Every patch is optional and applied only after you answer the question about it.
-set -u
+set -uo pipefail
 
 KIT="$(cd "$(dirname "$0")" && pwd)"
 PAYLOAD="$KIT/payload"
 TMP="${TMPDIR:-/tmp}/reclaim-tizen24-tv.$$"
 mkdir -p "$TMP"
+trap 'rm -rf "$TMP"' EXIT
 
 C_R=$'\033[1;31m'; C_G=$'\033[1;32m'; C_Y=$'\033[1;33m'; C_B=$'\033[1;36m'; C_0=$'\033[0m'
 say() { printf '\n%s== %s%s\n' "$C_B" "$*" "$C_0"; }
@@ -336,11 +337,7 @@ if [ "$DO_TC" = 1 ]; then
   printf 'ISO alpha-2 country code for Terms & Conditions / region [%s]: ' "${CC:-RO}"
   read -r COUNTRY_IN || true
   COUNTRY="${COUNTRY_IN:-${CC:-RO}}"
-  ISO_CODES="AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW"
-  case " $ISO_CODES " in
-    *" $COUNTRY "*) ;;
-    *) die "Invalid ISO country code: $COUNTRY" ;;
-  esac
+  grep -qxF "$COUNTRY" "$PAYLOAD/iso-codes.txt" || die "Invalid ISO country code: $COUNTRY"
   ok "country: $COUNTRY"
 fi
 

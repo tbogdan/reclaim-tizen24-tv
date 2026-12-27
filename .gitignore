@@ -1,3 +1,6 @@
 .DS_Store
 *.log
 __pycache__/
+.orchestrator-run/
+.serena/
+.claude/

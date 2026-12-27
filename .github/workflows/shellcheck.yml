@@ -1,0 +1,31 @@
+name: shellcheck
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  shellcheck:
+    name: bash syntax and shellcheck
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Syntax check (bash -n)
+        run: |
+          set -e
+          bash -n install.sh
+          for f in payload/stages/*.sh payload/certfix/boot-fix.sh; do
+            bash -n "$f"
+          done
+
+      # payload/stages/*.sh are pushed to the TV and have no shebang, so the shell is forced to bash.
+      # Only error-severity findings fail the job; warnings and notes are printed but do not.
+      - name: shellcheck (errors fail the job)
+        run: |
+          shellcheck --shell=bash -S error install.sh payload/stages/*.sh
+          shellcheck --shell=sh -S error payload/certfix/boot-fix.sh

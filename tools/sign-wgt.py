@@ -53,7 +53,8 @@ def _pem_blocks(text, label):
 
 
 def load_rsa_key(path):
-    text = open(path, 'r').read()
+    with open(path, 'r', encoding='utf-8') as fh:
+        text = fh.read()
     blocks = _pem_blocks(text, 'RSA PRIVATE KEY')
     if blocks:
         der = base64.b64decode(''.join(blocks[0].split()))
@@ -88,7 +89,9 @@ def rsa_sha256_sign(data, key):
 
 def pem_certs(path):
     out = []
-    for b in _pem_blocks(open(path, 'r').read(), 'CERTIFICATE'):
+    with open(path, 'r', encoding='utf-8') as fh:
+        text = fh.read()
+    for b in _pem_blocks(text, 'CERTIFICATE'):
         out.append(''.join(b.split()))
     if not out:
         raise SystemExit('no certificate in ' + path)

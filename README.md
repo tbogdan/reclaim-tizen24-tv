@@ -14,6 +14,19 @@ apps that still work on this hardware.
 > Do not run it unless you understand what it does. Tested on exactly one TV model and firmware.
 > Do not treat this as a product, a service, or a supported path.
 
+## Quick start
+
+1. **Enable Developer Mode on the TV.** Either Hyper UART = **AT-HUB 1** from the service menu
+   (the way our test TV was enabled, see *Requirements on the TV*, step 3a), or Apps → `12345`
+   with Host PC IP set to your computer (step 3b).
+2. **Run the installer** from the repository folder: `./install.sh` on macOS / Linux, or
+   `install.bat` on Windows (**untested**).
+3. **Answer the prompts:** your computer's IP (Host PC IP), the TV's IP, the country code for the
+   Terms & Conditions rows, and one `y/N` per fix or app. Answer `y` only to the problems you see.
+
+The detailed requirements, the step-by-step explanation and the safety notes are in the sections
+below, starting with *What this is*.
+
 ## The story
 
 In 2016 Samsung sold a lot of Smart TVs on Tizen 2.4, the UE32K5502 among them. The hardware is
@@ -238,21 +251,32 @@ prints a read-only verification summary at the end.
 The installer is idempotent: running it again on an already patched TV goes through the steps,
 re-checks everything and reports OK.
 
-## Steps at a glance — what each one does, and what it is for
+## Steps at a glance
 
-Every row is a separate step with its own `y/N` question. Answer **only** for the problems you see on
-the TV; any combination works, and a skipped step touches nothing (no upload, no download, no write).
+The installer asks one `y/N` question per step, in the order below. Answer `y` only to the problems
+you see on the TV. A skipped step uploads, downloads and writes nothing. What each step is for is in
+*What this is* above.
 
-| Step (the installer asks…) | What it does on the TV | What it fixes / why you would want it | Needs |
-|---|---|---|---|
-| **Terms & Conditions** — “stuck on the T&C screen (error 2014506-1)?” | Only if `table_home_data_disclaimer_info` is empty: inserts the 5 disclaimer rows for the country you pick; sets vconf `db/comss/modelid`, `db/comss/countrycode`, `db/menu/smart_hub/homedatacontrol/defaultdisclaimeragree` | TV stuck on Terms & Conditions (error `2014506-1`), cannot finish Smart Hub setup | country code |
-| **Apps panel** — “loads forever / no apps / remote keys do nothing?” | Patches `/opt/down/panels/apps/src/{app.js,distribution.min.js}` (opens on My Apps, focus, keys work) and clears `widgetinfo.is_need_reset` | Broken Apps panel: endless loading, empty My Apps, dead remote keys | — |
-| **Certificate trust + CA** — “install errors: invalid certification / 118 / 120, or HTTPS failures?” | Adds the Tizen Studio roots **and** the kit's own roots (`kit_dev_root.pem`, `kit_partner_root.pem`) with their SHA-1 fingerprints to the code-signing trust store + `fingerprint_list.xml`; updates the OS CA bundle (`ca-certificate.crt`) and the web-engine bundle (`ca.pem`, bind mount), plus the CApath symlink dir (`/opt/etc/ssl/certs`) — add-only, old roots stay | Sideload errors (`invalid certification`, `118`/`120`); TLS/HTTPS failures in browser and apps caused by missing or expired root CAs; **required to install the optional apps** | — (mandatory if you install apps) |
-| **Startup popups** — “1–2 'cannot connect to Samsung' popups at boot?” | Suppresses the two popups (bind-mount of the patched firstscreen `DAO.js` + `distribution.min.js`) | Annoying popups on every boot | — |
-| **Boot hook** — “keep those fixes after every reboot?” | Replaces `/opt/etc/parseinfo.sh` with an awk wrapper that runs `boot-fix.sh` at boot: re-applies the mounts, deletes stale SQLite journals, stops `save_error_log` | Makes the trust / popup fixes survive reboot (bind mounts live in RAM) | offered only if trust or popup fix was chosen |
-| **App: StremioK / Tizen 2.4 Media Player / inet-speed** (one question each) | Downloads the pinned upstream `.wgt`, verifies SHA-256, signs it locally with the kit's certificate (`tools/sign-wgt.py`), installs with `wrt-installer`, registers `widgetinfo` + icon (using the TV's own DUID) | Adds a working app to My Apps | certificate trust |
-| **Debloat & speedup** | Removes the leftover test app (if present); `SIGSTOP` on `save_error_log` (also done at boot by the boot hook) | CPU busy ~76% → ~5% | — |
-| **Final verification** | Read-only report: id, trust/fingerprint counts, CA counts, journals, app count, patch states, vconf | Confirms what is applied | always runs; changes nothing |
+1. **Terms & Conditions** — asked as "stuck on the T&C screen (error 2014506-1)?". Needs a country code.
+   Inserts the 5 disclaimer rows only if `table_home_data_disclaimer_info` is empty, and sets
+   `db/comss/modelid`, `db/comss/countrycode` and `db/menu/smart_hub/homedatacontrol/defaultdisclaimeragree`.
+2. **Apps panel** — asked as "loads forever / no apps / remote keys do nothing?". Patches
+   `/opt/down/panels/apps/src/{app.js,distribution.min.js}` and clears `widgetinfo.is_need_reset`.
+3. **Certificate trust + CA** — asked as "invalid certification / 118 / 120, or HTTPS failures?".
+   Adds the Tizen Studio roots and the kit's roots (`kit_dev_root.pem`, `kit_partner_root.pem`) with their
+   SHA-1 fingerprints to the trust store and `fingerprint_list.xml`, and updates `ca-certificate.crt`,
+   the `ca.pem` bind mount and `/opt/etc/ssl/certs`. Add-only. Required for the optional apps.
+4. **Startup popups** — asked as "one or two 'cannot connect to Samsung' popups at boot?". Bind-mounts the
+   patched firstscreen `DAO.js` and `distribution.min.js`.
+5. **Optional apps** — one question each for StremioK, Tizen 2.4 Media Player and inet-speed. Needs step 3.
+   Downloads the pinned `.wgt`, checks its SHA-256, signs it locally, installs it with `wrt-installer`, and
+   registers it in `widgetinfo` with the TV's own DUID.
+6. **Boot hook** — asked only if step 3 or 4 was chosen. Replaces `/opt/etc/parseinfo.sh` with an awk wrapper
+   that runs `boot-fix.sh` on every boot (re-applies the mounts, deletes stale SQLite journals, stops
+   `save_error_log`).
+7. **Debloat & speedup** — removes the leftover test app if present and sends `SIGSTOP` to `save_error_log`
+   (CPU busy ~76% → ~5% in our measurement).
+8. **Final verification** — always runs. Read-only; it changes nothing.
 
 ### Running only some steps
 

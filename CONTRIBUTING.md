@@ -1,0 +1,40 @@
+# Contributing
+
+Thanks for looking at this project. It is GPL-3.0-or-later (see [LICENSE](LICENSE)), and every
+contribution is released under the same license.
+
+## Testing
+
+- Test changes on a real Samsung Tizen 2.4 TV where possible. The kit touches system files, so a
+  change that only looks right on paper is not enough.
+- The tested configuration is listed in the README (UE32K5502, firmware `T-HKMFKDEUC-1260.1`, macOS).
+  Say which model, firmware and computer OS you used in the pull request.
+- Code paths you could not test must stay clearly flagged as untested, the same way the README already
+  flags Windows and Linux. Do not present an untested path as verified.
+
+## Before you open a pull request
+
+Run these from the repository root and make sure both pass:
+
+```sh
+bash -n install.sh
+for f in payload/stages/*.sh payload/certfix/boot-fix.sh; do bash -n "$f"; done
+shellcheck install.sh payload/stages/*.sh
+shellcheck --shell=sh payload/certfix/boot-fix.sh
+```
+
+The CI workflow (`.github/workflows/shellcheck.yml`) runs the same checks with `shellcheck -S error`,
+so only errors fail the job; run plain `shellcheck` locally to see the warnings too, and please fix
+the ones in the code you touch.
+
+## Keep the safety checks
+
+- Every patch that overwrites or bind-mounts a TV file checks the file's MD5 against the tested firmware
+  first. Keep those guards. A mismatch must skip the step with a warning, never overwrite the file.
+- Add-only changes are preferred. Keep backups in `/opt/backup/tv-root-kit/` when a file is changed.
+- Each optional step stays behind its own `y/N` question. Do not make a step run silently.
+
+## Style
+
+- Follow the conventions already used in the file you edit. Keep changes small and focused.
+- Use plain, clear English in documentation.
