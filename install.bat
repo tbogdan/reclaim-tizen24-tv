@@ -38,8 +38,10 @@ if not defined SDB if exist "%USERPROFILE%\tizen-studio\tools\sdb.exe" set "SDB=
 if not defined SDB (
   echo.
   echo sdb.exe ^(Tizen Smart Development Bridge^) not found.
+  echo sdb.exe comes with the Tizen Studio CLI ^(web-cli, ~295 MB^); the kit uses only the sdb.exe binary from it
+  echo ^(signing is done by the kit's own script, no Tizen Studio needed^). Or set SDB_BIN=C:\path\to\sdb.exe.
   set "ANS="
-  set /p "ANS=Download and install Tizen Studio CLI for Windows (~295 MB) from download.tizen.org? [y/N]: "
+  set /p "ANS=Download the Tizen Studio CLI for Windows from download.tizen.org to get sdb.exe? [y/N]: "
   if /i "!ANS!"=="y" (
      echo Downloading web-cli (this can take a while)...
      curl.exe --fail -L -o "%TMP%\web-cli.exe" "https://download.tizen.org/sdk/Installer/tizen-studio_6.1/web-cli_Tizen_Studio_6.1_windows-64.exe"
@@ -52,7 +54,7 @@ if not defined SDB (
   )
 )
 if not defined SDB (
-  echo [ERROR] sdb.exe is required. Install Tizen Studio CLI or set SDB_BIN=C:\path\to\sdb.exe and re-run.
+  echo [ERROR] sdb.exe is required. Put sdb.exe in PATH / %USERPROFILE%\tizen-studio, download the Tizen Studio CLI (for sdb.exe only) or set SDB_BIN=C:\path\to\sdb.exe and re-run.
   goto :fail
 )
 echo   OK sdb: %SDB%

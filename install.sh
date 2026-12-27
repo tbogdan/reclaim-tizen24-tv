@@ -50,11 +50,13 @@ ensure_sdb() {
   SDB="$(find_sdb || true)"
   if [ -n "$SDB" ]; then ok "sdb: $SDB"; return; fi
   wr "sdb (Tizen Smart Development Bridge) not found."
-  if ask "sdb is missing. Download and install Tizen Studio CLI (web-cli, ~280 MB) from $(tizen_webcli_url 2>/dev/null) ?"; then
+  wr "sdb comes with the Tizen Studio CLI (web-cli, ~280 MB); the kit uses only the sdb binary from it"
+  wr "(signing is done by the kit's own script, no Tizen Studio needed). Or set SDB_BIN=/path/to/sdb."
+  if ask "Download the Tizen Studio CLI to get sdb from $(tizen_webcli_url 2>/dev/null) ?"; then
     install_tizen_webcli
   fi
   for c in "$HOME/tizen-studio/tools/sdb" "$HOME/tizen-studio/tools/ide/bin/sdb"; do [ -x "$c" ] && SDB="$c"; done
-  [ -n "$SDB" ] || die "sdb is required. Install Tizen Studio CLI or set SDB_BIN=/path/to/sdb."
+  [ -n "$SDB" ] || die "sdb is required. Put sdb in PATH / ~/tizen-studio, download the Tizen Studio CLI (for sdb only) or set SDB_BIN=/path/to/sdb."
   ok "sdb installed: $SDB"
 }
 
