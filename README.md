@@ -1,4 +1,4 @@
-# tv-root-kit
+# reclaim-tizen24-tv
 
 **A rescue kit for a 2016 Samsung smart TV that Samsung stopped supporting.** Tested on the
 **UE32K5502AKXXH** (Tizen 2.4). The kit restores the parts of Smart Hub that still can be restored:
@@ -179,14 +179,14 @@ blindly. Steps that are pure checks or add-only are still safe to run.
 macOS / Linux:
 
 ```sh
-cd tv-root-kit
+cd reclaim-tizen24-tv
 ./install.sh
 ```
 
 Windows (Command Prompt):
 
 ```bat
-cd tv-root-kit
+cd reclaim-tizen24-tv
 install.bat
 ```
 
@@ -218,7 +218,7 @@ the TV; any combination works, and a skipped step touches nothing (no upload, no
 | **Startup popups** — “1–2 'cannot connect to Samsung' popups at boot?” | Suppresses the two popups (bind-mount of the patched firstscreen `DAO.js` + `distribution.min.js`) | Annoying popups on every boot | — |
 | **Boot hook** — “keep those fixes after every reboot?” | Replaces `/opt/etc/parseinfo.sh` with an awk wrapper that runs `boot-fix.sh` at boot: re-applies the mounts, deletes stale SQLite journals, stops `save_error_log` | Makes the trust / popup fixes survive reboot (bind mounts live in RAM) | offered only if trust or popup fix was chosen |
 | **App: StremioK / Tizen 2.4 Media Player / inet-speed** (one question each) | Downloads the pinned upstream `.wgt`, verifies SHA-256, signs it locally with the kit's certificate (`tools/sign-wgt.py`), installs with `wrt-installer`, registers `widgetinfo` + icon (using the TV's own DUID) | Adds a working app to My Apps | certificate trust |
-| **Debloat & speedup** | `SIGSTOP` on `save_error_log` (also done at boot by the boot hook) | CPU busy ~76% → ~5% | — |
+| **Debloat & speedup** | Removes the leftover test app (if present); `SIGSTOP` on `save_error_log` (also done at boot by the boot hook) | CPU busy ~76% → ~5% | — |
 | **Final verification** | Read-only report: id, trust/fingerprint counts, CA counts, journals, app count, patch states, vconf | Confirms what is applied | always runs; changes nothing |
 
 ### Running only some steps
@@ -350,6 +350,7 @@ What the kit does:
   `/opt/dbspace/.pkgmgr_parser.db-journal` owned by the `wrt-installer` label, which blocks every
   app that reads the package database. The boot hook deletes it; the installer deletes it after
   every install.
+- **Leftover test app** — a sample launcher left over from testing is uninstalled if present.
 
 What you can do on top of that:
 
