@@ -1,16 +1,16 @@
 @echo off
-rem tv-root-kit / install.bat  (Windows 10/11)
+rem reclaim-tizen24-tv / install.bat  (Windows 10/11)
 rem Root + patches + optional apps for Samsung UE32K5502 (Tizen 2.4, 16_HAWKM_FHD)
 rem Tested ONLY on: UE32K5502AKXXH / T-HKMFKDEUC-1260.1 - and the test was done on macOS; Windows is untested.
 rem Every patch is optional and applied only after you answer the question about it.
 setlocal EnableExtensions EnableDelayedExpansion
 
-title tv-root-kit
+title reclaim-tizen24-tv
 set "KIT=%~dp0"
 if "%KIT:~-1%"=="\" set "KIT=%KIT:~0,-1%"
 set "PAYLOAD=%KIT%\payload"
 set "STAGES=%PAYLOAD%\stages"
-set "TMP=%TEMP%\tv-root-kit"
+set "TMP=%TEMP%\reclaim-tizen24-tv"
 if not exist "%TMP%" mkdir "%TMP%"
 set "SDB="
 set "SERIAL="
@@ -20,7 +20,7 @@ set "DEVMODE="
 set "PY="
 
 echo ==============================================================
-echo  tv-root-kit - Samsung UE32K5502 (Tizen 2.4, 16_HAWKM_FHD)
+echo  reclaim-tizen24-tv - Samsung UE32K5502 (Tizen 2.4, 16_HAWKM_FHD)
 echo  tested on: UE32K5502AKXXH / T-HKMFKDEUC-1260.1 (2026-12-27)
 echo  this Windows script is UNTESTED (reference platform: macOS)
 echo ==============================================================

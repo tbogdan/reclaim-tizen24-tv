@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tv-root-kit / install.sh
+# reclaim-tizen24-tv / install.sh
 # Root + patches + optional apps for Samsung UE32K5502 (Tizen 2.4, 16_HAWKM_FHD, T-HKMFKDEUC-1260.1)
 # Tested ONLY on: UE32K5502AKXXH / 16_HAWKM_FHD / T-HKMFKDEUC-1260.1 (see README.md)
 # Every patch is optional and applied only after you answer the question about it.
@@ -7,7 +7,7 @@ set -u
 
 KIT="$(cd "$(dirname "$0")" && pwd)"
 PAYLOAD="$KIT/payload"
-TMP="${TMPDIR:-/tmp}/tv-root-kit.$$"
+TMP="${TMPDIR:-/tmp}/reclaim-tizen24-tv.$$"
 mkdir -p "$TMP"
 
 C_R=$'\033[1;31m'; C_G=$'\033[1;32m'; C_Y=$'\033[1;33m'; C_B=$'\033[1;36m'; C_0=$'\033[0m'
@@ -201,7 +201,7 @@ install_app() { # $1 label, $2 url, $3 sha256, $4 sql, $5 stage
 
 # ================= MAIN =================
 printf '%s\n' "=============================================================="
-printf '%s\n' " tv-root-kit — Samsung UE32K5502 (Tizen 2.4, 16_HAWKM_FHD)"
+printf '%s\n' " reclaim-tizen24-tv — Samsung UE32K5502 (Tizen 2.4, 16_HAWKM_FHD)"
 printf '%s\n' " tested on: UE32K5502AKXXH / T-HKMFKDEUC-1260.1 (2026-12-27)"
 printf '%s\n' "=============================================================="
 
