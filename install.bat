@@ -100,7 +100,7 @@ if not "%DEVMODE%"=="1" (
   echo     A^) Service menu ^(Hyper UART^) - how the test TV was enabled, works even if Apps is blocked:
   echo        - TV in standby, remote: INFO -^> MENU -^> MUTE -^> POWER ^(alt: MUTE -^> 1 -^> 8 -^> 2 -^> POWER^)
   echo        - Control -^> Sub Option -^> Hyper UART = AT-HUB 1 ^(our TV; the TV stores HyperUART number 6 -^> developerIP 192.168.250.6^)
-  echo          Other Hyper UART choices ^(numbers 1..10^) are expected to work the same way ^(only AT-HUB 1 / number 6 was tested^)
+  echo          Other Hyper UART choices are expected to work the same way ^(only AT-HUB 1 was tested; it stores number 6^)
   echo        - the TV sets developerIP 192.168.250.N and starts sdbd; give this PC that address ^(+ router static route 192.168.250.0/24 -^> %PC_IP%^), run again
   echo     B^) Standard: Apps -^> 1-2-3-4-5 -^> Developer Mode ON -^> Host PC IP = this computer -^> reboot
   goto :fail

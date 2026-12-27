@@ -62,8 +62,9 @@ A one-command kit that patches what is still patchable on the TV:
 - **TV**: the tested model and firmware — UE32K5502 (`16_HAWKM_FHD`, firmware `T-HKMFKDEUC-1260.1`,
   Tizen 2.4). Other firmware is refused or skipped patch-by-patch by the MD5 checks.
 - **Network**: TV and computer on the same LAN; TV reachable at `http://<TV_IP>:8001/api/v2/` and on
-  port `26101` (SDB). With Hyper UART number 6: computer alias `192.168.250.6` **and** a router static
-  route `192.168.250.0/24` (or `.6/32`) → the computer's LAN IP (step 3a).
+  port `26101` (SDB). With **Hyper UART = AT-HUB 1** (our TV; stored number 6 → developerIP
+  `192.168.250.6`): computer alias `192.168.250.6` **and** a router static route `192.168.250.0/24`
+  → `<PC_IP>` (this computer's LAN IP) — see step 3a.
 - **Developer Mode ON** on the TV (step 3a Hyper UART or 3b Apps `12345`).
 - **Smart Security / real-time scanner OFF** on the TV (step 2).
 - **Computer**: `bash` + `curl` (macOS / Linux; Windows: `cmd` + `curl.exe` + `tar.exe` — untested);
@@ -109,34 +110,71 @@ blindly. Steps that are pure checks or add-only are still safe to run.
    - Put the TV in **standby**. On the physical remote press, in order:
      **INFO → MENU → MUTE → POWER** (the sequence that worked on our UE32K5502; on some Samsung
      remotes the alternative is **MUTE → 1 → 8 → 2 → POWER**). The TV turns on into the service menu.
-   - Navigate to **Control → Sub Option → Hyper UART**. On our TV it was set to **AT-HUB 1** (the TV
-     stored HyperUART number **6** in `/opt/etc/HyperUART_IP_Addr`). We expect the other Hyper UART
-     choices / numbers (1–10) to work the same way — only AT-HUB 1 (number 6) was tested.
+   - Navigate to **Control → Sub Option → Hyper UART** and pick **AT-HUB 1** (how it appears in the
+     menu; that is what we used on our TV). The TV stores **HyperUART number 6**
+     (`/opt/etc/HyperUART_IP_Addr` on the TV shows `6`) → `developerIP = 192.168.250.6`. The other
+     Hyper UART choices are expected to work the same way (the firmware maps them to the same subnet);
+     only AT-HUB 1 was tested.
    - That is enough: the TV runs `/etc/HyperUART/huart0_ipsetting.sh` and
      `/etc/HyperUART/sdbd_start.sh`, which
-     - brings up `huart0` at `192.168.250.250` (number 1 or 6), `192.168.250.251` (2 or 7),
-       `192.168.250.252` (3 or 8), `192.168.250.253` (4 or 9), `192.168.250.254` (5 or 10);
-     - sets `db/sdk/develop/mode = 2` and `db/sdk/develop/ip = 192.168.250.<N>` (numbers 1–5 map to
-       `.1`–`.5`, numbers 6–10 map to `.6`), i.e. the **developerIP** seen at
-       `http://<TV_IP>:8001/api/v2/` is fixed by the Hyper UART number;
-     - starts `sdbd`.
-   - For number **6** the TV expects the computer to be **`192.168.250.6`**. On our Mac we added that
-     address as an alias on the LAN interface (macOS: `sudo ifconfig en0 alias 192.168.250.6
-     255.255.255.0`; Linux: `sudo ip addr add 192.168.250.6/24 dev <iface>`). The TV answers SDB on
-     its normal IP (`<TV_IP>:26101`) but only accepts clients whose source address equals the
-     developerIP. This is why the kit ships a small relay (`tools/relay.py` / `tools/relay.ps1`): it binds
-     the outgoing connection to that address. If the alias is missing when the relay is needed, the
-     installer offers to add it for you (one `sudo` / Administrator command) — this is the only step
-     that ever needs elevated rights on the computer.
-   - **Static route on the router.** The TV receives the connection from `192.168.250.6`, but that
-     address is not in its own subnet: it sends the reply to its default gateway (the router). Unless
-     the router knows where `192.168.250.0/24` lives, the reply never reaches the computer and
-     `sdb connect` fails even with the alias set. Add a **static route on the router**:
-     destination `192.168.250.0/24` (or `192.168.250.6/32`), gateway = **this computer's LAN IP**
-     (e.g. `192.168.1.x`; typical router menu: *Advanced → Static Routing*). Our test network had
-     exactly this route. If `sdb connect` still fails, the kit prints this hint again with your LAN
-     IP filled in; the alternative is the standard Developer Mode path (b) with the Host PC IP set
-     to your computer's real LAN IP — no alias and no route needed.
+     - bring up `huart0` at `192.168.250.250` (stored number 1 or 6), `.251` (2 or 7), `.252` (3 or 8),
+       `.253` (4 or 9), `.254` (5 or 10);
+     - set `db/sdk/develop/mode = 2` and `db/sdk/develop/ip = 192.168.250.<N>` (stored numbers 1–5 map
+       to `.1`–`.5`, 6–10 map to `.6`) — the **developerIP** seen at `http://<TV_IP>:8001/api/v2/`;
+     - start `sdbd`.
+
+   **What the numbers mean, and which ones are fixed**
+
+   | Value | Fixed or placeholder | Meaning |
+   |---|---|---|
+   | `AT-HUB 1` | menu choice | Hyper UART option in `Control → Sub Option → Hyper UART` (our TV) |
+   | `192.168.250.6` | **fixed** (for AT-HUB 1 / stored 6) | developerIP the TV expects as **source address**; this is the address the computer must have as an alias |
+   | `192.168.250.0/24` (mask `255.255.255.0`) | **fixed** | the Hyper UART subnet; the router route must point it to the computer |
+   | `192.168.250.250` | **fixed** (stored 1/6) | TV's own `huart0` address |
+   | `192.168.250.6/32` | **fixed** | host-route form (destination `.6`, mask `255.255.255.255`) — some routers prefer this |
+   | `<TV_IP>` | your LAN | TV's normal LAN address (e.g. `192.168.1.100`) |
+   | `<PC_IP>` | your LAN | this computer's normal LAN address (e.g. `192.168.1.248`) — the installer detects it and asks you to confirm |
+   | `<ROUTER_IP>` | your LAN | default gateway of the LAN (often `192.168.1.1`) |
+   | `<LAN_IFACE>` | your OS | LAN interface: macOS `en0`, Linux `eth0`/`wlan0`, Windows `"Ethernet"` / `"Wi-Fi"` |
+
+   **Step 1 — give the computer the address `192.168.250.6` (alias)**
+
+   The TV answers SDB on its normal IP (`<TV_IP>:26101`) but only accepts clients whose source address
+   equals the developerIP. Add `192.168.250.6` as a second address on the computer's LAN interface:
+
+   - macOS: `sudo ifconfig <LAN_IFACE> alias 192.168.250.6 255.255.255.0`
+   - Linux: `sudo ip addr add 192.168.250.6/24 dev <LAN_IFACE>`
+   - Windows (Administrator prompt): `netsh interface ipv4 add address "<LAN_IFACE>" 192.168.250.6 255.255.255.0`
+
+   The kit's relay (`tools/relay.py` / `tools/relay.ps1`) then binds its outgoing connection to that
+   address. If the alias is missing when the relay is needed, the installer offers to add it for you
+   (one `sudo` / Administrator command) — the only step that ever needs elevated rights on the computer.
+
+   **Step 2 — add the static route on the router**
+
+   The TV receives the connection from `192.168.250.6`, an address outside its own subnet, so it sends
+   the reply to its default gateway — the router (`<ROUTER_IP>`). The router must know where
+   `192.168.250.0/24` lives:
+
+   ```
+   Destination network : 192.168.250.0
+   Subnet mask         : 255.255.255.0      (or destination 192.168.250.6, mask 255.255.255.255)
+   Gateway / Next hop  : <PC_IP>            <- this computer's LAN IP, NOT the router IP
+   Interface           : LAN
+   ```
+
+   Typical router menu: *Advanced → Static Routing* (or *Network → Routing → Static Route*). Add one
+   route. Our test network had exactly this route.
+
+   ```
+   TV (<TV_IP>) -- reply to 192.168.250.6 --> router <ROUTER_IP> -- static route 192.168.250.0/24 --> <PC_IP>
+   ```
+
+   Without that route the reply never reaches the computer and `sdb connect` fails even with the alias
+   set (the kit prints this hint again, with your `<PC_IP>` filled in). If your router has no static
+   routing at all, use option (b) instead: Developer Mode with **Host PC IP = `<PC_IP>`** — no alias
+   and no route needed.
+
    - The service menu route also contains the UART options (`RS-232 Jack`, `Ext Link Support`,
      `USB Serial`, `Serial Log`, `Watchdog`, `Hyper UART`, `Hub`). Do **not** change Type, Tuner or
      do a Factory Reset.
@@ -184,8 +222,8 @@ bound to that address (port 26199, no privileged port).
   **untested**.
 - **Python 3** — a dependency of the kit's Python scripts:
   - `tools/relay.py` — the sdb relay, needed only when the TV accepts only its configured
-    developerIP address and that address belongs to your computer (with Hyper UART number 6 this is
-    `192.168.250.6`; add it to the computer plus the router static route, see step 3a). Windows uses
+    developerIP address and that address belongs to your computer (with Hyper UART = AT-HUB 1 / stored
+    number 6 this is `192.168.250.6`; add it to the computer plus the router static route, see step 3a). Windows uses
     `tools/relay.ps1` for the same relay.
   - `tools/sign-wgt.py` — the WGT signer, needed only when you choose to install an app.
   No extra modules are required (standard library only). If `python3` is missing, the installer
@@ -288,7 +326,7 @@ Examples:
   kept in the repository.
 - **Hyper UART / developerIP is not hardcoded.** The addresses are read from the TV
   (`/api/v2` `developerIP`, plus `/opt/etc/HyperUART_IP_Addr` and `db/sdk/develop/ip` printed by the
-  root check). All Hyper UART numbers and their addresses are listed in step 3a above.
+  root check). All Hyper UART choices/numbers and their addresses are listed in step 3a above.
 
 ## What gets verified before anything is patched
 

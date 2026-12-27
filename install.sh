@@ -242,7 +242,7 @@ if [ "$DEVMODE" != "1" ]; then
        - TV in standby, remote: INFO -> MENU -> MUTE -> POWER (alt: MUTE -> 1 -> 8 -> 2 -> POWER)
        - Control -> Sub Option -> Hyper UART = AT-HUB 1 (our TV; the TV stores HyperUART number 6
          -> developerIP 192.168.250.6). Other Hyper UART choices (numbers 1..10) are expected to
-         work the same way, only AT-HUB 1 / number 6 was tested
+         work the same way; only AT-HUB 1 was tested (stored number 6)
        - the TV then sets developerIP 192.168.250.<N or 6> and starts sdbd; give this computer
          that address (e.g. 192.168.250.6), add the router static route for 192.168.250.0/24,
          and run this script again
