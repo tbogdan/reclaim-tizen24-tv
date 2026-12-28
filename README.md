@@ -54,7 +54,7 @@ A one-command kit that patches what is still patchable on the TV. Every step is 
 | ✅ | **Apps panel** | Fixes the Apps panel so it opens directly on My Apps, with the preinstalled apps visible, working focus and remote keys. |
 | ✅ | **Certificate trust** | Adds the trust needed to install self-signed `.wgt` packages on Tizen 2.4: the Tizen Studio roots plus the kit's own root certificates (used to sign the apps locally). |
 | ✅ | **CA update (OS + browser)** | Adds the current root certificates to the OS bundle (`ca-certificate.crt`), the CApath directory (`/opt/etc/ssl/certs`) and the web-engine bundle (`ca.pem`) — add-only, the old roots stay. Fixes sites and apps whose TLS chains use newer or rotated roots. |
-| ✅ | **Firstscreen popups** | Suppresses the two "Unable to connect to the Samsung server" popups shown at boot. |
+| ✅ | **Firstscreen popups** | Suppresses the two "Unable to connect to the Samsung server" popups shown at boot. The patched firstscreen JS files are written to the root filesystem (with originals backed up) so they load from the very start of every boot; bind mount + process stop is the fallback if `/` cannot be remounted. |
 | ✅ | **Boot hook** | Re-applies the changes at every power-on: mounts, journal cleanup and the `save_error_log` freeze. |
 | ✅ | **Optional apps** | Installs StremioK, Tizen 2.4 Media Player and inet-speed: downloaded from their pinned upstream release, SHA-256 checked, signed locally with the kit's certificate, registered in the app list with the TV's own DUID — no app binaries or device data in this repo. |
 | ✅ | **Debloat / speedup** | Stops a firmware daemon that burns two CPU cores and clears leftover SQLite journals that block app launches. |
@@ -272,8 +272,10 @@ you see on the TV. A skipped step uploads, downloads and writes nothing. What ea
    Adds the Tizen Studio roots and the kit's roots (`kit_dev_root.pem`, `kit_partner_root.pem`) with their
    SHA-1 fingerprints to the trust store and `fingerprint_list.xml`, and updates `ca-certificate.crt`,
    the `ca.pem` bind mount and `/opt/etc/ssl/certs`. Add-only. Required for the optional apps.
-4. **Startup popups** — asked as "one or two 'cannot connect to Samsung' popups at boot?". Bind-mounts the
-   patched firstscreen `DAO.js` and `distribution.min.js`.
+4. **Startup popups** — asked as "one or two 'cannot connect to Samsung' popups at boot?". Persists the
+   patched firstscreen `DAO.js` and `distribution.min.js` on the root filesystem (remount rw, swap via
+   rename, remount ro, originals backed up) so firstscreen loads them from the start of every boot; if
+   the root filesystem cannot be remounted it falls back to bind mounts and stops the old process.
 5. **Optional apps** — one question each for StremioK, Tizen 2.4 Media Player and inet-speed. Needs step 3.
    Downloads the pinned `.wgt`, checks its SHA-256, signs it locally, installs it with `wrt-installer`, and
    registers it in `widgetinfo` with the TV's own DUID.
@@ -301,8 +303,10 @@ Examples:
 - **Only debloat / speedup**: `n` to everything except “Debloat & speedup”.
 - **Only one app**: answer `y` to that app (and `n` to the others). If you did not choose the trust
   step, the installer asks whether to apply it first (required for apps); say no and the app is skipped.
-- **Trust + popups, applied now but not persisted**: `y` to trust and popups, `n` to the boot hook —
-  the fixes work until the next power-off, and you can re-run later to add the hook.
+- **Trust + popups without the boot hook**: `y` to trust and popups, `n` to the boot hook. The trust
+  fix lasts until the next power-off (its mounts live in RAM; the CA bundle changes are on `/opt` and
+  stay); the popup fix stays because the patched firstscreen files are persisted on the root
+  filesystem. You can re-run later to add the hook.
 - **Just check an already-patched TV**: answer `n` to every question — only the read-only verification runs.
 
 ## What the installer asks and decides
@@ -346,17 +350,19 @@ tested firmware (MD5 checksums baked into the scripts):
 | Patch | Check |
 |---|---|
 | Apps panel (`/opt/down/panels/apps/src`) | MD5 of `src_original/app.js` and `distribution.min.js`; payload files are checked too. Mismatch → **skipped** with a warning |
-| firstscreen popup fix | MD5 of `DAO.js` and `distribution.min.js` (accepts either the original or the already-patched file); mismatch → not mounted, boot-fix will not mount it |
-| `fingerprint_list.xml` | MD5 of the TV file (original firmware, earlier kit version or current kit version) and of the payload copy; mismatch → not mounted |
+| firstscreen popup fix | MD5 of `DAO.js` and `distribution.min.js` (accepts either the original or the already-patched file); mismatch → not persisted and not mounted, boot-fix ignores it |
+| `fingerprint_list.xml` + Tizen roots | MD5 of the TV file (original firmware, earlier kit version or current kit version) and of the payload copy; mismatch → neither the Tizen roots nor the fingerprint list are mounted |
 | `ca-certificate.crt` (CA bundle) | MD5 must be the tested original (`e9a146d8…`) or already updated (`edb93c9f…`); other firmware → left untouched (backup kept in `/opt/backup/tv-root-kit/`) |
 | `/usr/share/cert/ca.pem` (bind mount) | MD5 must be the tested original (`2e8daa7a…`) or already updated (`69ea6a87…`); other firmware → not mounted |
 | `/opt/etc/parseinfo.sh` (boot hook) | MD5 must be the known original (or already replaced). Mismatch → boot hook is not installed, everything else continues |
 | T&C database | schema of `table_home_data_disclaimer_info` must contain `isAgreementPut` and `countryCode`; mismatch → skipped |
 | HDC / apps DB fixes | row counts / already-agreed checks before writing |
+| Cleanup (`09-cleanup.sh`) | removes only the kit's own `/tmp` paths; never touches user data or other backups |
 | Optional apps | SHA-256 of the downloaded upstream `.wgt` must match the pinned value before anything is signed; `wrt-installer` must report `installation was successful` before the app is registered in the app list; otherwise nothing is registered |
 
-Before changing files the kit also keeps backups in `/opt/backup/tv-root-kit/` on the TV
-(`ca-certificate.crt.orig`, `parseinfo.sh.orig`, `webappservice.db.orig`).
+Before changing files the kit keeps **one backup directory** on the TV:
+`/opt/backup/tv-root-kit/` (`ca-certificate.crt.orig`, `parseinfo.sh.orig`, `webappservice.db.orig`,
+`firstscreen-DAO.js.orig`, `firstscreen-distribution.min.js.orig`).
 
 ## How root is obtained
 
@@ -407,14 +413,18 @@ shell access.
   symlinks), `/usr/share/cert/ca.pem` (335 certificates, bind mount)
 - `/usr/share/cert-svc/certs/code-signing/tizen/` and `/usr/share/wrt-engine/fingerprint_list.xml`
   (bind mounts; the old certificates are kept)
-- `/usr/apps/org.volt.firstscreen/bin/src_original/{models/DAO.js,distribution.min.js}` (bind mount
-  with suppressed popups)
+- `/usr/apps/org.volt.firstscreen/bin/src_original/{models/DAO.js,distribution.min.js}`: patched in
+  place on the root filesystem with popups suppressed (originals in `/opt/backup/tv-root-kit/`);
+  `/opt/certfix/firstscreen/` holds the copies used if the fallback bind-mount path is needed
 - `/opt/etc/parseinfo.sh`: replaced by an `awk` wrapper; original saved in
   `/opt/backup/tv-root-kit/parseinfo.sh.orig`
-- backups: `/opt/backup/tv-root-kit/`
+- temporary files in `/tmp` are removed at the end of each run (`09-cleanup.sh`)
+- one backup directory: `/opt/backup/tv-root-kit/`
 
 Minimal rollback: `cp /opt/backup/tv-root-kit/parseinfo.sh.orig /opt/etc/parseinfo.sh` removes the
-boot hook; then unmount the bind mounts and delete `/opt/certfix`.
+boot hook; `umount` the bind mounts and delete `/opt/certfix`. To restore firstscreen, `mount -o
+remount,rw /`, copy the two `firstscreen-*.orig` files back (rename swap; vdfs4 refuses in-place
+overwrite), then `mount -o remount,ro /`.
 
 ## Debloat and speedup
 
@@ -448,16 +458,17 @@ install.bat                    main installer (Windows; untested)
 tools/relay.py                 TCP relay used by install.sh (source = Host PC IP)
 tools/relay.ps1                same relay for Windows
 tools/sign-wgt.py              WGT signer (SHA-256, pure Python; used for the optional apps)
-payload/certfix/               copied to /opt/certfix (tizen/ incl. the kit roots, ca/, firstscreen/,
-                               fingerprint_list.xml, boot-fix.sh, parseinfo-orig.sh, newcerts-links.txt,
-                               remount.txt)
+payload/certfix/               copied to /opt/certfix (tizen/ incl. the kit roots, ca/, firstscreen/
+                               fallback copies, fingerprint_list.xml, boot-fix.sh, parseinfo-orig.sh,
+                               newcerts-links.txt, remount.txt)
 payload/panel/                 app.js + distribution.min.js (Apps panel patch)
 payload/parseinfo.sh           awk wrapper for /opt/etc/parseinfo.sh
 payload/rkit-run.awk           awk bridge that sources /tmp/rkit-stage.sh as bash
 payload/sign/                  kit signing material: author + distributor key/cert (PEM) for the WGT signer
 payload/sql/                   hdc_disclaimer.sql + ws_*.sql
 payload/stages/                per-step root scripts (verification + patch logic) shared by all installers;
-                               app-install-common.sh is appended to stages 10/11/12 into one script
+                               app-install-common.sh is appended to stages 10/11/12 into one script;
+                               09-cleanup.sh removes the kit's temp files after the run
 payload/iso-codes.txt          accepted ISO alpha-2 country codes (248), read by both installers
 ```
 

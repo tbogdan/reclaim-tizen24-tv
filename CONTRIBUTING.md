@@ -29,10 +29,16 @@ the ones in the code you touch.
 
 ## Keep the safety checks
 
-- Every patch that overwrites or bind-mounts a TV file checks the file's MD5 against the tested firmware
-  first. Keep those guards. A mismatch must skip the step with a warning, never overwrite the file.
-- Add-only changes are preferred. Keep backups in `/opt/backup/tv-root-kit/` when a file is changed.
+- Every patch that overwrites, persists or bind-mounts a TV file checks the file's MD5/schema against
+  the tested firmware first. Keep those guards. A mismatch must skip the step with a warning, never
+  overwrite the file or touch unrelated settings.
+- On a different model, only compatible steps may apply; keep the per-step compatibility gates.
+- Add-only changes are preferred. Keep all backups in the single directory `/opt/backup/tv-root-kit/`
+  when a file is changed.
+- When writing to the read-only root filesystem, remount it writable, swap via rename (vdfs4 returns
+  "Text file busy" on in-place overwrite), verify the MD5, then remount it read-only again.
 - Each optional step stays behind its own `y/N` question. Do not make a step run silently.
+- Cleanup must only delete the kit's own temporary paths (never user data or other backups).
 
 ## Style
 
