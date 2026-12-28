@@ -115,8 +115,7 @@ findstr /i /c:"failed" "%TMP%\conn.txt" >nul
 if errorlevel 1 set "SERIAL=%TV_IP%:26101"
 if not defined SERIAL (
   rem Also accept a relay the user already started on 127.0.0.1:26199 (e.g. on another machine).
-  "%SDB%" connect 127.0.0.1:26199 >nul 2>&1
-  "%SDB%" devices 2>nul | findstr /c:"127.0.0.1:26199" >nul
+  call :try_relay
   if not errorlevel 1 set "SERIAL=127.0.0.1:26199"
 )
 if not defined SERIAL (
@@ -126,8 +125,7 @@ if not defined SERIAL (
   if not errorlevel 1 (
     start "" /b powershell -NoProfile -ExecutionPolicy Bypass -File "%KIT%\tools\relay.ps1" -ListenPort 26199 -TvIp %TV_IP% -TvPort 26101 -SourceIp %DEV_IP%
     timeout /t 2 /nobreak >nul
-    "%SDB%" connect 127.0.0.1:26199 >nul 2>&1
-    "%SDB%" devices 2>nul | findstr /c:"127.0.0.1:26199" >nul
+    call :try_relay
     if not errorlevel 1 set "SERIAL=127.0.0.1:26199"
   ) else (
     echo   ! This PC does not have the address %DEV_IP% yet ^(the TV expects it as source address^).
@@ -231,8 +229,8 @@ if errorlevel 1 (
   goto :fail
 )
 echo   OK country: %COUNTRY%
-> "%TMP%\kit-params.sh" echo COUNTRY=%COUNTRY%
->> "%TMP%\kit-params.sh" echo MODEL=%MODEL%
+set "KIT_COUNTRY=%COUNTRY%"
+powershell -NoProfile -Command "[IO.File]::WriteAllText('%TMP%\kit-params.sh', ('COUNTRY=' + $env:KIT_COUNTRY + [char]10 + 'MODEL=' + $env:MODEL + [char]10))"
 :after_country
 if defined DO_TC set "NEED_PAYLOAD=1"
 if defined DO_PANEL set "NEED_PAYLOAD=1"
@@ -330,6 +328,24 @@ set "ANS="
 set /p "ANS=%~1 [y/N]: "
 if /i "!ANS!"=="y" exit /b 0
 if /i "!ANS!"=="yes" exit /b 0
+exit /b 1
+
+:try_relay
+rem returns errorlevel 0 only when a real push over 127.0.0.1:26199 succeeds (detects stale entries)
+> "%TMP%\relay-probe.txt" echo ping
+"%SDB%" devices 2>nul | findstr /r /c:"^127\.0\.0\.1:26199.*device" >nul
+if not errorlevel 1 (
+  "%SDB%" -s 127.0.0.1:26199 push "%TMP%\relay-probe.txt" /tmp/rkit-probe.txt < nul >nul 2>&1
+  if not errorlevel 1 exit /b 0
+)
+"%SDB%" disconnect 127.0.0.1:26199 >nul 2>&1
+"%SDB%" connect 127.0.0.1:26199 >nul 2>&1
+timeout /t 1 /nobreak >nul
+"%SDB%" devices 2>nul | findstr /r /c:"^127\.0\.0\.1:26199.*device" >nul
+if not errorlevel 1 (
+  "%SDB%" -s 127.0.0.1:26199 push "%TMP%\relay-probe.txt" /tmp/rkit-probe.txt < nul >nul 2>&1
+  if not errorlevel 1 exit /b 0
+)
 exit /b 1
 
 :stage

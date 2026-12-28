@@ -29,8 +29,9 @@ if [ -f "$BK/vconf-tc.orig" ]; then
   getv() { /usr/bin/vconftool get "$1" 2>/dev/null | head -1; }
   while IFS='|' read -r key raw; do
     [ -z "$key" ] && continue
-    typ="$(printf '%s' "$raw" | cut -d, -f2)"
-    val="$(printf '%s' "$raw" | cut -d, -f3-)"
+    key="$(printf '%s' "$key" | tr -d '\r')"
+    typ="$(printf '%s' "$raw" | cut -d, -f2 | tr -d '\r')"
+    val="$(printf '%s' "$raw" | cut -d, -f3- | tr -d '\r')"
     [ -z "$val" ] && { echo "vconf restore skipped (no previous value): $key"; continue; }
     [ -z "$typ" ] && typ=string
     if /usr/bin/vconftool set -t "$typ" -f "$key" "$val" >/dev/null 2>&1; then

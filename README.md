@@ -72,7 +72,7 @@ A one-command kit that patches what is still patchable on the TV. Every step is 
   → `<PC_IP>` (this computer's LAN IP) — see step 3a.
 - **Developer Mode ON** on the TV (step 3a Hyper UART or 3b Apps `12345`).
 - **Smart Security / real-time scanner OFF** on the TV (step 2).
-- **Computer**: `bash` + `curl` (macOS / Linux; Windows: `cmd` + `curl.exe` + `tar.exe` — tested on Windows 11 Pro);
+- **Computer**: `bash` + `curl` (macOS / Linux — both tested; Windows: `cmd` + `curl.exe` + `tar.exe` — tested on Windows 11 Pro);
   `sdb` (any sdb; if missing the kit only offers the Tizen Studio CLI download to get `sdb`);
   **Python 3** — the kit ships two Python scripts (`tools/relay.py` for the sdb relay and
   `tools/sign-wgt.py` for signing apps); standard library only, no extra modules. No Tizen Studio
@@ -89,8 +89,8 @@ Full details are in *Requirements on the TV* and *Requirements on the computer* 
 | Platform | `16_HAWKM_FHD` |
 | Firmware | **T-HKMFKDEUC-1260.1** (software version **1260**; build `rel-tztv-2.4-trunk2016-hawk-m-fhd_20220615.1`, 2022-06-14) |
 | Tizen | 2.4 |
-| **Tested operating systems** | **macOS** (Apple Silicon + Rosetta, sdb from Tizen Studio CLI 6.1, 2026-12-27) and **Windows 11 Pro** (`install.bat` + `undo.bat` in a Windows 11 VM, sdb 4.2.36, Python 3.12 embeddable, 2026-12-28) |
-| Other scripts included | Linux (`install.sh`, `undo.sh`) — **not tested** (same scripts as macOS) |
+| **Tested operating systems** | **macOS** (Apple Silicon + Rosetta, sdb from Tizen Studio CLI 6.1, 2026-12-27), **Windows 11 Pro** (`install.bat` + `undo.bat` in a Windows 11 VM, sdb 4.2.36, Python 3.12 embeddable, 2026-12-28) and **Linux** (`install.sh` + `undo.sh` in a Debian 12 x86_64 container, sdb 4.2.36, 2026-12-28) |
+| Cold-reboot testing | `install` + `undo` on macOS, Linux and Windows, each followed by a physical TV power cycle and post-boot verification (API, boot hook log, mounts, files, apps) — 2026-12-28 |
 
 **Any other model, firmware version or Tizen version is untested.** The kit still runs on another
 model if you confirm it: it shows a warning for the untested model and continues only when you
@@ -217,7 +217,7 @@ bound to that address (port 26199, no privileged port).
   - Windows: `https://download.tizen.org/sdk/Installer/tizen-studio_6.1/web-cli_Tizen_Studio_6.1_windows-64.exe`
 - **macOS / Linux**: `bash` and `curl`. **Windows 10/11**: `curl.exe` and `tar.exe` (both built into
   Windows 10 1803 and later) and `powershell.exe`; `install.bat` / `undo.bat` were tested on
-  Windows 11 Pro.
+  Windows 11 Pro. The shell scripts were tested on macOS and Linux (Debian 12 container).
 - **Python 3** — a dependency of the kit's Python scripts:
   - `tools/relay.py` — the sdb relay, needed only when the TV accepts only its configured
     developerIP address and that address belongs to your computer (with Hyper UART = AT-HUB 1 / stored

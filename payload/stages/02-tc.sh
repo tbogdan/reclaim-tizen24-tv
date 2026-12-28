@@ -1,7 +1,8 @@
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH
 [ -f /tmp/kit-params.sh ] && . /tmp/kit-params.sh
-COUNTRY="${COUNTRY:-}"
-MODEL="${MODEL:-}"
+# install.bat used to write kit-params.sh with CRLF; strip any CR before using these values
+COUNTRY="$(printf '%s' "${COUNTRY:-}" | tr -d '\r')"
+MODEL="$(printf '%s' "${MODEL:-}" | tr -d '\r')"
 echo "country selected: ${COUNTRY:-<none>} model: ${MODEL:-<auto>}"
 HDB=/opt/usr/apps/org.tizen.homedatacontrol-service/data/data.db
 BK=/opt/backup/tv-root-kit

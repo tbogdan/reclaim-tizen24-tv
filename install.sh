@@ -165,6 +165,21 @@ run_stage() { # $1 stage file, $2 description
   return "$rc"
 }
 
+relay_probe() { # true only when a real push over 127.0.0.1:26199 succeeds (detects stale sdb entries)
+  printf 'ping\n' > "$TMP/relay-probe.txt"
+  "$SDB" -s 127.0.0.1:26199 push "$TMP/relay-probe.txt" /tmp/rkit-probe.txt < /dev/null >/dev/null 2>&1
+}
+try_relay() {
+  "$SDB" devices < /dev/null 2>/dev/null | grep -qE '^127\.0\.0\.1:26199[[:space:]]+device' && relay_probe && return 0
+  "$SDB" disconnect 127.0.0.1:26199 < /dev/null >/dev/null 2>&1 || true
+  "$SDB" connect 127.0.0.1:26199 < /dev/null >/dev/null 2>&1 || true
+  sleep 1
+  "$SDB" devices < /dev/null 2>/dev/null | grep -qE '^127\.0\.0\.1:26199[[:space:]]+device' && relay_probe && return 0
+  sleep 2
+  "$SDB" connect 127.0.0.1:26199 < /dev/null >/dev/null 2>&1 || true
+  "$SDB" devices < /dev/null 2>/dev/null | grep -qE '^127\.0\.0\.1:26199[[:space:]]+device' && relay_probe
+}
+
 # ---------- optional apps: pinned upstream releases (no binaries stored in this repo) ----------
 APP_STREMIOK_NAME="StremioK (Stremio client)"
 # StremioK: Kepler75/StremioK v2.5.1 @ 81fc1b585972e2d6d106799e7e4dd92e419bed71 (bundle community-1341)
@@ -262,8 +277,7 @@ fi
 HAS_DEV_IP=0
 if [ -z "$SERIAL" ]; then
   # Also accept a relay the user already started on 127.0.0.1:26199 (e.g. on another machine).
-  "$SDB" connect 127.0.0.1:26199 < /dev/null >/dev/null 2>&1 || true
-  if "$SDB" devices < /dev/null 2>/dev/null | grep -q "127.0.0.1:26199"; then SERIAL="127.0.0.1:26199"; fi
+  if try_relay; then SERIAL="127.0.0.1:26199"; fi
 fi
 if [ -z "$SERIAL" ]; then
   wr "direct connection failed (TV only accepts connections from Host PC IP = $DEV_IP)"
@@ -283,8 +297,7 @@ if [ -z "$SERIAL" ]; then
       nohup python3 "$KIT/tools/relay.py" 26199 "$TV_IP" 26101 "$DEV_IP" >"$TMP/relay.log" 2>&1 &
       sleep 1
     fi
-    "$SDB" connect 127.0.0.1:26199 < /dev/null >/dev/null 2>&1 || true
-    if "$SDB" devices < /dev/null 2>/dev/null | grep -q "127.0.0.1:26199"; then SERIAL="127.0.0.1:26199"; fi
+    if try_relay; then SERIAL="127.0.0.1:26199"; fi
   fi
 fi
 if [ -z "$SERIAL" ]; then

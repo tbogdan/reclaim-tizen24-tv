@@ -7,12 +7,12 @@ contribution is released under the same license.
 
 - Test changes on a real Samsung Tizen 2.4 TV where possible. The kit touches system files, so a
   change that only looks right on paper is not enough.
-- The tested configuration is listed in the README (UE32K5502, firmware `T-HKMFKDEUC-1260.1`, macOS
-and Windows 11 Pro).
+- The tested configuration is listed in the README (UE32K5502, firmware `T-HKMFKDEUC-1260.1`, macOS,
+Windows 11 Pro and Linux / Debian 12 container).
   Say which model, firmware and computer OS you used in the pull request.
-- Code paths you could not test must stay clearly flagged as untested, the same way the README
-  flags Linux. Do not present an untested path as verified (Windows installer + undo scripts were
-  tested on Windows 11 Pro, see the README).
+- Code paths you could not test must stay clearly flagged as untested. Do not present an untested
+  path as verified (macOS, Windows 11 Pro and Linux install + undo scripts were tested, see the
+  README).
 
 ## Before you open a pull request
 
