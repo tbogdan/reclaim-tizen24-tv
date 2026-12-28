@@ -62,6 +62,7 @@ done < "$P/certfix/newcerts-links.txt"
 echo "CApath symlinks added now: $n ; total entries: $(ls /opt/etc/ssl/certs | wc -l)"
 
 # ---- mounts (only verified pieces) ----
+mount --make-rprivate /opt 2>/dev/null || true
 bind_once /opt/certfix/tizen /usr/share/cert-svc/certs/code-signing/tizen
 CUR_CA_PEM="$(md5of /usr/share/cert/ca.pem)"
 PAY_CA_PEM="$(md5of $P/certfix/ca/ca.pem)"

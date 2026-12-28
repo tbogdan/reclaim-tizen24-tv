@@ -308,7 +308,7 @@ echo.
 echo == Done.
 echo   - The TV can stay with Developer Mode ON ^(needed for sdb/root^).
 echo   - On every boot ^(if the boot hook was installed^), boot-fix.sh re-applies the mounts, deletes the journals and stops save_error_log.
-echo   - If `systemctl reboot` leaves the screen black: unplug the TV for ~10s.
+echo   - To turn the TV off/on, send the remote power key ^(KEY_POWER^) via the TV API ^(port 8001^); in standby the TV wakes on Wake-on-LAN. `systemctl reboot` can leave the screen black.
 echo   - Backup/restore of modified files: /opt/backup/tv-root-kit/ ^(on the TV^). Details: README.md
 exit /b 0
 
@@ -323,8 +323,8 @@ exit /b 1
 
 :stage
 rem %1 = stage script name in payload\stages (runs as root on the TV via the awk bridge)
-"%SDB%" -s %SERIAL% push "%STAGES%\%~1" /tmp/rkit-stage.sh >nul 2>&1
-"%SDB%" -s %SERIAL% shell "0;vd_appinstall a a;awk${IFS}-f${IFS}/tmp/rkit-run.awk" > "%TMP%\rk_out.txt" 2>&1
+"%SDB%" -s %SERIAL% push "%STAGES%\%~1" /tmp/rkit-stage.sh < nul >nul 2>&1
+"%SDB%" -s %SERIAL% shell "0;vd_appinstall a a;awk${IFS}-f${IFS}/tmp/rkit-run.awk" < nul > "%TMP%\rk_out.txt" 2>&1
 type "%TMP%\rk_out.txt"
 findstr /b /c:"RKIT_RC=0" "%TMP%\rk_out.txt" >nul
 if errorlevel 1 echo   ! stage %~1 returned non-zero
@@ -376,8 +376,8 @@ goto :eof
 
 :stage_file
 rem %1 = local stage file to push as /tmp/rkit-stage.sh, %2 = stage label
-"%SDB%" -s %SERIAL% push "%~1" /tmp/rkit-stage.sh >nul 2>&1
-"%SDB%" -s %SERIAL% shell "0;vd_appinstall a a;awk${IFS}-f${IFS}/tmp/rkit-run.awk" > "%TMP%\rk_out.txt" 2>&1
+"%SDB%" -s %SERIAL% push "%~1" /tmp/rkit-stage.sh < nul >nul 2>&1
+"%SDB%" -s %SERIAL% shell "0;vd_appinstall a a;awk${IFS}-f${IFS}/tmp/rkit-run.awk" < nul > "%TMP%\rk_out.txt" 2>&1
 type "%TMP%\rk_out.txt"
 findstr /b /c:"RKIT_RC=0" "%TMP%\rk_out.txt" >nul
 if errorlevel 1 echo   ! stage %~2 returned non-zero

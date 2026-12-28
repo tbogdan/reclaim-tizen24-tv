@@ -145,13 +145,13 @@ AWK
 }
 
 push_tv() { # $1 local $2 remote
-  "$SDB" -s "$SERIAL" push "$1" "$2" >/dev/null 2>&1 || { wr "sdb push failed: $1 -> $2"; return 1; }
+  "$SDB" -s "$SERIAL" push "$1" "$2" < /dev/null >/dev/null 2>&1 || { wr "sdb push failed: $1 -> $2"; return 1; }
 }
 
 rk_run() { # $1 = local stage script; prints RKIT_BEGIN..RKIT_RC; returns TV exit code
   push_tv "$1" /tmp/rkit-stage.sh || return 1
   local out rc
-  out="$("$SDB" -s "$SERIAL" shell '0;vd_appinstall a a;awk${IFS}-f${IFS}/tmp/rkit-run.awk' 2>&1 | tr -d '\r')"
+  out="$("$SDB" -s "$SERIAL" shell '0;vd_appinstall a a;awk${IFS}-f${IFS}/tmp/rkit-run.awk' < /dev/null 2>&1 | tr -d '\r')"
   printf '%s\n' "$out" | sed -n '/^RKIT_BEGIN$/,/^RKIT_RC=/p'
   rc="$(printf '%s\n' "$out" | sed -n 's/^RKIT_RC=//p' | tail -n 1)"
   [ -n "$rc" ] || return 1
@@ -256,7 +256,7 @@ fi
 ok "developerMode=1"
 
 say "2. Connecting sdb"
-if "$SDB" connect "$TV_IP:26101" 2>&1 | grep -qE "connected to|already connected"; then
+if "$SDB" connect "$TV_IP:26101" < /dev/null 2>&1 | grep -qE "connected to|already connected"; then
   SERIAL="$TV_IP:26101"
 fi
 HAS_DEV_IP=0
@@ -274,12 +274,12 @@ if [ -z "$SERIAL" ]; then
   fi
   if local_ips | grep -qx "$DEV_IP"; then
     HAS_DEV_IP=1
-    if ! "$SDB" devices 2>/dev/null | grep -q "127.0.0.1:26199"; then
+    if ! "$SDB" devices < /dev/null 2>/dev/null | grep -q "127.0.0.1:26199"; then
       nohup python3 "$KIT/tools/relay.py" 26199 "$TV_IP" 26101 "$DEV_IP" >"$TMP/relay.log" 2>&1 &
       sleep 1
     fi
-    "$SDB" connect 127.0.0.1:26199 >/dev/null 2>&1 || true
-    if "$SDB" devices 2>/dev/null | grep -q "127.0.0.1:26199"; then SERIAL="127.0.0.1:26199"; fi
+    "$SDB" connect 127.0.0.1:26199 < /dev/null >/dev/null 2>&1 || true
+    if "$SDB" devices < /dev/null 2>/dev/null | grep -q "127.0.0.1:26199"; then SERIAL="127.0.0.1:26199"; fi
   fi
 fi
 if [ -z "$SERIAL" ]; then
@@ -374,7 +374,8 @@ cat <<'EOT'
   - The TV can stay with Developer Mode ON (needed for sdb/root).
   - On every boot (if the boot hook was installed), boot-fix.sh (via /opt/etc/parseinfo.sh)
     re-applies the mounts, deletes the journals and stops save_error_log.
-  - If `systemctl reboot` leaves the screen black: unplug the TV for ~10s.
+  - To turn the TV off/on, send the remote power key (KEY_POWER) via the TV API (port 8001); in
+    standby the TV wakes on Wake-on-LAN. `systemctl reboot` can leave the screen black.
   - Backup/restore of modified files: /opt/backup/tv-root-kit/ (on the TV). Details: README.md
 EOT
 exit 0

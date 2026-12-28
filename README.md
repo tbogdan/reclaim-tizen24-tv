@@ -365,11 +365,22 @@ shell access.
 
 ## Reboot
 
-- On this TV `systemctl reboot` may leave the screen black. Unplug the TV for about 10 seconds and
-  plug it back in.
+- On this TV `systemctl reboot` may leave the screen black. To turn the TV off and on again, send the
+  remote power key (`KEY_POWER`) through the TV API instead (SSAP WebSocket on port 8001, method
+  `ms.remote.control`); in standby the TV answers Wake-on-LAN on its Ethernet MAC. The kit's
+  `/opt/certfix/boot-fix.sh` also handles the normal boot path.
 - After every boot `/opt/certfix/boot-fix.sh` (started from the replaced `/opt/etc/parseinfo.sh` via
   `AT-HUB.service`) re-applies the bind mounts, removes stale SQLite journals and stops
   `save_error_log` again. You do not need to run anything by hand.
+- Each mount is created only if the target is not mounted already, and `/opt` is made private before
+  mounting, so repeated boots cannot stack or propagate bind mounts.
+- `org.volt.firstscreen` starts about 2 seconds into boot, before `AT-HUB.service` runs the hook, so it
+  would load the original (unpatched) JavaScript and still show the "Unable to connect to the Samsung
+  server" popup. The *Startup popups* step therefore **persists the patched files on the root
+  filesystem** (remount rw, swap the two JS files, remount ro, originals backed up in
+  `/opt/backup/tv-root-kit/`), so firstscreen loads them from the very start of every boot. If the
+  root filesystem cannot be remounted writable, it falls back to the bind mounts and the boot hook
+  stops the early firstscreen process so the launcher restarts it with the patched files.
 - Check `/opt/certfix/boot-fix.log` on the TV to see the boot hook working.
 
 ## What is changed on the TV

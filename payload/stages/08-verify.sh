@@ -1,7 +1,7 @@
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH
 echo "id: $(id)"
 echo "fingerprint: pub=$(grep -c FF:28:4A:58 /usr/share/wrt-engine/fingerprint_list.xml) partner=$(grep -c 4A:50:B0:B4 /usr/share/wrt-engine/fingerprint_list.xml)"
-echo "kit roots: dev=$(grep -c \"62:7D:A8:A0\" /usr/share/wrt-engine/fingerprint_list.xml) partner=$(grep -c \"69:98:CD:60\" /usr/share/wrt-engine/fingerprint_list.xml) pems=$(ls /usr/share/cert-svc/certs/code-signing/tizen/kit_*.pem 2>/dev/null | wc -l)"
+echo "kit roots: dev=$(grep -c '62:7D:A8:A0' /usr/share/wrt-engine/fingerprint_list.xml) partner=$(grep -c '69:98:CD:60' /usr/share/wrt-engine/fingerprint_list.xml) pems=$(ls /usr/share/cert-svc/certs/code-signing/tizen/kit_*.pem 2>/dev/null | wc -l)"
 echo "ca.pem certs: $(grep -c BEGIN /usr/share/cert/ca.pem)  ca-certificate.crt certs: $(grep -c BEGIN /opt/share/ca-certificates/ca-certificate.crt)"
 echo "CApath entries: $(ls /opt/etc/ssl/certs | wc -l)"
 echo "partner root pem: $([ -f /usr/share/cert-svc/certs/code-signing/tizen/tizen_studio_root_partner.pem ] && echo present || echo MISSING)"
