@@ -25,7 +25,7 @@ else
   chown root:root "$SRC/app.js" "$SRC/distribution.min.js"
   chsmack -a _ "$SRC/app.js" "$SRC/distribution.min.js"
   echo "panel patched: isDeepLink=$(grep -c isDeepLink "$SRC/app.js") myappsRef=$(grep -c myapps "$SRC/distribution.min.js")"
-  if sqlite3 /opt/dbspace/.webappservice.db "UPDATE widgetinfo SET is_need_reset=0 WHERE is_need_reset=1;" 2>/dev/null; then
+  if sqlite3 /opt/dbspace/.webappservice.db ".timeout 5000" "UPDATE widgetinfo SET is_need_reset=0 WHERE is_need_reset=1;" 2>/dev/null; then
     echo "widgetinfo is_need_reset=0 done"
   else
     echo "widgetinfo is_need_reset: skipped (webappservice.db not compatible)"

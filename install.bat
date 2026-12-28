@@ -1,7 +1,7 @@
 @echo off
 rem reclaim-tizen24-tv / install.bat  (Windows 10/11)
-rem Root + patches + optional apps for Samsung UE32K5502 (Tizen 2.4, 16_HAWKM_FHD)
-rem Tested ONLY on: UE32K5502AKXXH / T-HKMFKDEUC-1260.1 - and the test was done on macOS; Windows is untested.
+rem Root + patches + optional apps for Samsung UE32K5502 (Tizen 2.4, 16_HAWKM_FHD, software version 1260 / T-HKMFKDEUC-1260.1)
+rem Tested ONLY on: UE32K5502AKXXH / T-HKMFKDEUC-1260.1 (macOS and Windows 11 Pro).
 rem Every patch is optional and applied only after you answer the question about it.
 setlocal EnableExtensions EnableDelayedExpansion
 
@@ -21,8 +21,8 @@ set "PY="
 
 echo ==============================================================
 echo  reclaim-tizen24-tv - Samsung UE32K5502 (Tizen 2.4, 16_HAWKM_FHD)
-echo  tested on: UE32K5502AKXXH / T-HKMFKDEUC-1260.1 (2026-12-27)
-echo  this Windows script is UNTESTED (reference platform: macOS)
+echo  tested on: UE32K5502AKXXH / software version 1260 (T-HKMFKDEUC-1260.1)
+echo  Windows script tested on Windows 11 Pro (2026-12-28); macOS is the reference platform
 echo ==============================================================
 
 rem ---------- 0. dependencies ----------
@@ -42,7 +42,7 @@ if not defined SDB (
   set "ANS="
   set /p "ANS=Download the Tizen Studio CLI for Windows from download.tizen.org to get sdb.exe? [y/N]: "
   if /i "!ANS!"=="y" (
-     echo Downloading web-cli (this can take a while)...
+     echo Downloading web-cli ^(this can take a while^)...
      curl.exe --fail -L -o "%TMP%\web-cli.exe" "https://download.tizen.org/sdk/Installer/tizen-studio_6.1/web-cli_Tizen_Studio_6.1_windows-64.exe"
      if errorlevel 1 echo [WARN] download failed
      if exist "%TMP%\web-cli.exe" (
@@ -53,7 +53,7 @@ if not defined SDB (
   )
 )
 if not defined SDB (
-  echo [ERROR] sdb.exe is required. Put sdb.exe in PATH / %USERPROFILE%\tizen-studio, download the Tizen Studio CLI (for sdb.exe only) or set SDB_BIN=C:\path\to\sdb.exe and re-run.
+  echo [ERROR] sdb.exe is required. Put sdb.exe in PATH / %USERPROFILE%\tizen-studio, download the Tizen Studio CLI ^(for sdb.exe only^) or set SDB_BIN=C:\path\to\sdb.exe and re-run.
   goto :fail
 )
 echo   OK sdb: %SDB%
@@ -113,6 +113,12 @@ echo == 2. Connecting sdb
 "%SDB%" connect %TV_IP%:26101 > "%TMP%\conn.txt" 2>&1
 findstr /i /c:"failed" "%TMP%\conn.txt" >nul
 if errorlevel 1 set "SERIAL=%TV_IP%:26101"
+if not defined SERIAL (
+  rem Also accept a relay the user already started on 127.0.0.1:26199 (e.g. on another machine).
+  "%SDB%" connect 127.0.0.1:26199 >nul 2>&1
+  "%SDB%" devices 2>nul | findstr /c:"127.0.0.1:26199" >nul
+  if not errorlevel 1 set "SERIAL=127.0.0.1:26199"
+)
 if not defined SERIAL (
   echo   ! direct connection failed ^(TV only accepts connections from Host PC IP = %DEV_IP%^)
   powershell -NoProfile -Command "(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue).IPAddress" > "%TMP%\ips.txt" 2>nul
@@ -212,7 +218,7 @@ if defined DO_TC goto :ask_country
 goto :after_country
 :ask_country
 echo.
-echo == 5. Country for Terms & Conditions
+echo == 5. Country for Terms ^& Conditions
 set "DEF_CC=%COUNTRY%"
 if not defined DEF_CC set "DEF_CC=RO"
 set "COUNTRY="
@@ -247,7 +253,7 @@ if errorlevel 1 (
   goto :fail
 )
 pushd "%PAYLOAD%"
-tar.exe -czf "%TMP%\payload.tgz" .
+tar.exe --exclude=.DS_Store --exclude=._* -czf "%TMP%\payload.tgz" .
 popd
 "%SDB%" -s %SERIAL% push "%TMP%\payload.tgz" /tmp/kit-payload.tgz >nul 2>&1
 call :stage 01-extract.sh
@@ -314,6 +320,7 @@ echo   - The TV can stay with Developer Mode ON ^(needed for sdb/root^).
 echo   - On every boot ^(if the boot hook was installed^), boot-fix.sh re-applies the mounts, deletes the journals and stops save_error_log.
 echo   - To turn the TV off/on, send the remote power key ^(KEY_POWER^) via the TV API ^(port 8001^); in standby the TV wakes on Wake-on-LAN. `systemctl reboot` can leave the screen black.
 echo   - Backup/restore of modified files: /opt/backup/tv-root-kit/ ^(on the TV^). Details: README.md
+echo   - To undo: run undo.bat ^(Windows^) or undo.sh ^(macOS/Linux^).
 exit /b 0
 
 rem ================= subroutines =================
@@ -353,8 +360,10 @@ if /i not "!GOT!"=="%~3" (
 )
 echo   OK upstream package downloaded, sha256 verified
 if not defined PY (
-  where python >nul 2>&1
-  if not errorlevel 1 set "PY=python"
+  for /f "delims=" %%i in ('where python 2^>nul') do (
+    echo %%i | findstr /i /c:"\WindowsApps\" >nul
+    if errorlevel 1 if not defined PY set "PY=%%i"
+  )
 )
 if not defined PY (
   where py >nul 2>&1

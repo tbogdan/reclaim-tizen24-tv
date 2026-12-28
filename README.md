@@ -20,9 +20,11 @@ apps that still work on this hardware.
    (the way our test TV was enabled, see *Requirements on the TV*, step 3a), or Apps → `12345`
    with Host PC IP set to your computer (step 3b).
 2. **Run the installer** from the repository folder: `./install.sh` on macOS / Linux, or
-   `install.bat` on Windows (**untested**).
+   `install.bat` on Windows (tested on Windows 11 Pro).
 3. **Answer the prompts:** your computer's IP (Host PC IP), the TV's IP, the country code for the
    Terms & Conditions rows, and one `y/N` per fix or app. Answer `y` only to the problems you see.
+4. **To revert** run `./undo.sh` on macOS / Linux or `undo.bat` on Windows: it asks one `y/N` per
+   change and restores from the backups in `/opt/backup/tv-root-kit/` (see *Undo / restore*).
 
 The detailed requirements, the step-by-step explanation and the safety notes are in the sections
 below, starting with *What this is*.
@@ -62,15 +64,15 @@ A one-command kit that patches what is still patchable on the TV. Every step is 
 
 ## Requirements at a glance
 
-- **TV**: the tested model and firmware — UE32K5502 (`16_HAWKM_FHD`, firmware `T-HKMFKDEUC-1260.1`,
-  Tizen 2.4). Other firmware is refused or skipped patch-by-patch by the MD5 checks.
+- **TV**: the tested model and firmware — UE32K5502 (`16_HAWKM_FHD`, Tizen 2.4, software version 1260 /
+  firmware `T-HKMFKDEUC-1260.1`). Other firmware is refused or skipped patch-by-patch by the MD5 checks.
 - **Network**: TV and computer on the same LAN; TV reachable at `http://<TV_IP>:8001/api/v2/` and on
   port `26101` (SDB). With **Hyper UART = AT-HUB 1** (our TV; stored number 6 → developerIP
   `192.168.250.6`): computer alias `192.168.250.6` **and** a router static route `192.168.250.0/24`
   → `<PC_IP>` (this computer's LAN IP) — see step 3a.
 - **Developer Mode ON** on the TV (step 3a Hyper UART or 3b Apps `12345`).
 - **Smart Security / real-time scanner OFF** on the TV (step 2).
-- **Computer**: `bash` + `curl` (macOS / Linux; Windows: `cmd` + `curl.exe` + `tar.exe` — untested);
+- **Computer**: `bash` + `curl` (macOS / Linux; Windows: `cmd` + `curl.exe` + `tar.exe` — tested on Windows 11 Pro);
   `sdb` (any sdb; if missing the kit only offers the Tizen Studio CLI download to get `sdb`);
   **Python 3** — the kit ships two Python scripts (`tools/relay.py` for the sdb relay and
   `tools/sign-wgt.py` for signing apps); standard library only, no extra modules. No Tizen Studio
@@ -85,10 +87,10 @@ Full details are in *Requirements on the TV* and *Requirements on the computer* 
 |---|---|
 | TV | **Samsung UE32K5502AKXXH** (UE32K5502, 2016, 32", 1920×1080) |
 | Platform | `16_HAWKM_FHD` |
-| Firmware | **T-HKMFKDEUC-1260.1** (build `rel-tztv-2.4-trunk2016-hawk-m-fhd_20220615.1`, 2022-06-14) |
+| Firmware | **T-HKMFKDEUC-1260.1** (software version **1260**; build `rel-tztv-2.4-trunk2016-hawk-m-fhd_20220615.1`, 2022-06-14) |
 | Tizen | 2.4 |
-| **Tested operating system** | **macOS only** (Apple Silicon + Rosetta, sdb from Tizen Studio CLI 6.1, 2026-12-27) |
-| Other scripts included | Linux (`install.sh`) and Windows (`install.bat`) — **not tested** |
+| **Tested operating systems** | **macOS** (Apple Silicon + Rosetta, sdb from Tizen Studio CLI 6.1, 2026-12-27) and **Windows 11 Pro** (`install.bat` + `undo.bat` in a Windows 11 VM, sdb 4.2.36, Python 3.12 embeddable, 2026-12-28) |
+| Other scripts included | Linux (`install.sh`, `undo.sh`) — **not tested** (same scripts as macOS) |
 
 **Any other model, firmware version or Tizen version is untested.** The kit still runs on another
 model if you confirm it: it shows a warning for the untested model and continues only when you
@@ -214,8 +216,8 @@ bound to that address (port 26199, no privileged port).
   - Linux: `https://download.tizen.org/sdk/Installer/tizen-studio_6.1/web-cli_Tizen_Studio_6.1_ubuntu-64.bin`
   - Windows: `https://download.tizen.org/sdk/Installer/tizen-studio_6.1/web-cli_Tizen_Studio_6.1_windows-64.exe`
 - **macOS / Linux**: `bash` and `curl`. **Windows 10/11**: `curl.exe` and `tar.exe` (both built into
-  Windows 10 1803 and later) and `powershell.exe`; install.bat is included for convenience and is
-  **untested**.
+  Windows 10 1803 and later) and `powershell.exe`; `install.bat` / `undo.bat` were tested on
+  Windows 11 Pro.
 - **Python 3** — a dependency of the kit's Python scripts:
   - `tools/relay.py` — the sdb relay, needed only when the TV accepts only its configured
     developerIP address and that address belongs to your computer (with Hyper UART = AT-HUB 1 / stored
@@ -242,6 +244,15 @@ cd reclaim-tizen24-tv
 install.bat
 ```
 
+Undo / restore:
+
+```sh
+./undo.sh                      # macOS / Linux
+```
+```bat
+undo.bat                       # Windows
+```
+
 You can preset values through environment variables:
 
 ```sh
@@ -255,7 +266,9 @@ one `y/N` question per fix and per app (see the table below) and runs only what 
 prints a read-only verification summary at the end.
 
 The installer is idempotent: running it again on an already patched TV goes through the steps,
-re-checks everything and reports OK.
+re-checks everything and reports OK. If the HDC service keeps its SQLite lock on the T&C database,
+`02-tc.sh` falls back to writing a copy and renaming it over `data.db` (restart the TV if Smart Hub
+still shows the old T&C state).
 
 ## Steps at a glance
 
@@ -421,10 +434,40 @@ shell access.
 - temporary files in `/tmp` are removed at the end of each run (`09-cleanup.sh`)
 - one backup directory: `/opt/backup/tv-root-kit/`
 
-Minimal rollback: `cp /opt/backup/tv-root-kit/parseinfo.sh.orig /opt/etc/parseinfo.sh` removes the
-boot hook; `umount` the bind mounts and delete `/opt/certfix`. To restore firstscreen, `mount -o
-remount,rw /`, copy the two `firstscreen-*.orig` files back (rename swap; vdfs4 refuses in-place
-overwrite), then `mount -o remount,ro /`.
+For a guided rollback use `./undo.sh` (macOS / Linux) or `undo.bat` (Windows) — see
+*Undo / restore*. Manual minimal rollback: `cp /opt/backup/tv-root-kit/parseinfo.sh.orig
+/opt/etc/parseinfo.sh` removes the boot hook; `umount` the bind mounts and delete `/opt/certfix`. To
+restore firstscreen, `mount -o remount,rw /`, copy the two `firstscreen-*.orig` files back (rename
+swap; vdfs4 refuses in-place overwrite), then `mount -o remount,ro /`.
+
+## Undo / restore
+
+`undo.sh` (macOS / Linux) and `undo.bat` (Windows) revert the kit's changes. Like the installer they
+connect through sdb (Direct, or the relay on `127.0.0.1:26199`; an already connected relay on
+`127.0.0.1:26199` is reused), then ask one `y/N` question per undo item. Nothing is restored for a
+`n`. Stages run in the reverse order of the install and each one verifies the current TV file
+(MD5/counts) and its backup before touching anything; an unexpected state is skipped with a warning.
+
+| Question | What the undo stage does | Stage |
+|---|---|---|
+| 1. Boot hook | Restores the original `/opt/etc/parseinfo.sh` (from `/opt/backup/tv-root-kit/parseinfo.sh.orig`, validated against the known original MD5; falls back to `/opt/certfix/parseinfo-orig.sh`). Fixes are no longer re-applied at boot. | `23-undo-boothook.sh` |
+| 2. `webappservice.db` | Restores the snapshot taken before the kit registered apps (`webappservice.db.orig`) and clears the `widgetinfo` rows for the kit apps. It is not a factory-original database; if apps stay installed their Smart Hub entries disappear until you re-run the installer. | `25-undo-webappservice-db.sh` |
+| 3. Kit apps | Uninstalls `StremioK01`, `Tzn24MedPl` and `InetSpd001` if present (`wrt-installer -un`), removes their `widgetinfo` rows and icons. App settings are lost. | `24-undo-optional-apps.sh` |
+| 4. `save_error_log` | Sends `SIGCONT` so the daemon runs again (only until the next boot if the boot hook is still installed). The removed `FreeMyTVio` test app is **not** restored. | `19-undo-debloat.sh` |
+| 5. Firstscreen popups | Restores the original `DAO.js` and `distribution.min.js` on the root filesystem (backups validated by MD5; remount rw, rename swap, remount ro). The boot popups come back. | `22-undo-firstscreen.sh` |
+| 6. Trust + CA | Unmounts the trust/CA bind mounts (originals reappear), restores `/opt/share/ca-certificates/ca-certificate.crt` **only if** the backup matches the original bundle MD5 (otherwise the add-only bundle is left as is), removes the CApath symlinks that point into `/opt/certfix/ca/newcerts`, removes `/opt/certfix` (kept if firstscreen is still bind-mounted). | `21-undo-trust.sh` |
+| 7. Apps panel | Restores the original `app.js` / `distribution.min.js` from `/usr/apps/org.volt.apps/src_original` only when the patched files have the expected MD5. | `20-undo-apps-panel.sh` |
+| 8. Terms & Conditions | Restores the HDC database from `hdc-data.db.orig` (only when it holds the 5 kit-inserted rows; copies the data through a temp file and renames it over `data.db` so it also works while the HDC service keeps a SQLite lock) and writes the previous vconf values from `vconf-tc.orig` back (`vconftool set -f`). Backups exist only if the kit's T&C step created them. Restart the TV for the running service to reopen the restored DB. | `18-undo-tc.sh` |
+| 9. Delete kit leftovers | Removes `/opt/certfix` and `/opt/backup/tv-root-kit` — **all** backups are lost. Refuses while the boot hook, trust mounts or firstscreen mounts are still active. | `26-undo-delete-kit.sh` |
+
+After the undo it runs the read-only verification (`08-verify.sh`) and `09-cleanup.sh` (removes kit
+temp files). Restart the TV from the remote (`KEY_POWER` + Wake-on-LAN, or a power cycle) so the
+services reload the restored files. Running `install.sh` / `install.bat` again re-applies anything
+you undo.
+
+Not everything is reversible: the `FreeMyTVio` leftover test app removed by debloat is gone, and
+undoing T&C/panel/popups brings the original TV problems back by design. Undoing the apps panel or
+T&C is not needed for a clean TV — it exists so you can return the TV to its pre-kit state.
 
 ## Debloat and speedup
 
@@ -454,7 +497,9 @@ What you can do on top of that:
 
 ```
 install.sh                     main installer (macOS / Linux)
-install.bat                    main installer (Windows; untested)
+install.bat                    main installer (Windows 11 tested; see Tested configuration)
+undo.sh                        undo / restore (macOS / Linux)
+undo.bat                       undo / restore (Windows 11 tested)
 tools/relay.py                 TCP relay used by install.sh (source = Host PC IP)
 tools/relay.ps1                same relay for Windows
 tools/sign-wgt.py              WGT signer (SHA-256, pure Python; used for the optional apps)
@@ -468,7 +513,8 @@ payload/sign/                  kit signing material: author + distributor key/ce
 payload/sql/                   hdc_disclaimer.sql + ws_*.sql
 payload/stages/                per-step root scripts (verification + patch logic) shared by all installers;
                                app-install-common.sh is appended to stages 10/11/12 into one script;
-                               09-cleanup.sh removes the kit's temp files after the run
+                               09-cleanup.sh removes the kit's temp files after the run;
+                               18-26-undo-*.sh are the undo stages used by undo.sh / undo.bat
 payload/iso-codes.txt          accepted ISO alpha-2 country codes (248), read by both installers
 ```
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # reclaim-tizen24-tv / install.sh
-# Root + patches + optional apps for Samsung UE32K5502 (Tizen 2.4, 16_HAWKM_FHD, T-HKMFKDEUC-1260.1)
+# Root + patches + optional apps for Samsung UE32K5502 (Tizen 2.4, 16_HAWKM_FHD, software version 1260 / T-HKMFKDEUC-1260.1)
 # Tested ONLY on: UE32K5502AKXXH / 16_HAWKM_FHD / T-HKMFKDEUC-1260.1 (see README.md)
 # Every patch is optional and applied only after you answer the question about it.
 set -uo pipefail
@@ -205,7 +205,7 @@ install_app() { # $1 label, $2 url, $3 sha256, $4 sql, $5 stage
 # ================= MAIN =================
 printf '%s\n' "=============================================================="
 printf '%s\n' " reclaim-tizen24-tv — Samsung UE32K5502 (Tizen 2.4, 16_HAWKM_FHD)"
-printf '%s\n' " tested on: UE32K5502AKXXH / T-HKMFKDEUC-1260.1 (2026-12-27)"
+printf '%s\n' " tested on: UE32K5502AKXXH / software version 1260 (T-HKMFKDEUC-1260.1)"
 printf '%s\n' "=============================================================="
 
 if [ -z "${PC_IP:-}" ] || [ -z "${TV_IP:-}" ]; then
@@ -260,6 +260,11 @@ if "$SDB" connect "$TV_IP:26101" < /dev/null 2>&1 | grep -qE "connected to|alrea
   SERIAL="$TV_IP:26101"
 fi
 HAS_DEV_IP=0
+if [ -z "$SERIAL" ]; then
+  # Also accept a relay the user already started on 127.0.0.1:26199 (e.g. on another machine).
+  "$SDB" connect 127.0.0.1:26199 < /dev/null >/dev/null 2>&1 || true
+  if "$SDB" devices < /dev/null 2>/dev/null | grep -q "127.0.0.1:26199"; then SERIAL="127.0.0.1:26199"; fi
+fi
 if [ -z "$SERIAL" ]; then
   wr "direct connection failed (TV only accepts connections from Host PC IP = $DEV_IP)"
   if ! command -v python3 >/dev/null 2>&1; then ensure_python3; fi
@@ -347,7 +352,9 @@ NEED_PAYLOAD=0
 if [ "$DO_TC" = 1 ] || [ "$DO_PANEL" = 1 ] || [ "$DO_TRUST" = 1 ] || [ "$DO_FS" = 1 ] || [ "$DO_BOOT" = 1 ] || [ "$DO_STREMIOK" = 1 ] || [ "$DO_MEDIA" = 1 ] || [ "$DO_INET" = 1 ]; then NEED_PAYLOAD=1; fi
 if [ "$NEED_PAYLOAD" = 1 ]; then
   say "6. Uploading payload to the TV"
-  COPYFILE_DISABLE=1 tar czf "$TMP/payload.tgz" -C "$PAYLOAD" . || die "tar payload failed"
+  TAR_OPTS=(--exclude=.DS_Store --exclude='._*')
+  [ "$OS" = "Darwin" ] && TAR_OPTS+=(--no-xattrs)
+  COPYFILE_DISABLE=1 tar "${TAR_OPTS[@]}" -czf "$TMP/payload.tgz" -C "$PAYLOAD" . || die "tar payload failed"
   push_tv "$TMP/payload.tgz" /tmp/kit-payload.tgz || die "push payload failed"
   run_stage "$PAYLOAD/stages/01-extract.sh" "payload extract"
   printf 'COUNTRY=%s\nMODEL=%s\n' "$COUNTRY" "$MODEL" > "$TMP/kit-params.sh"
@@ -380,5 +387,6 @@ cat <<'EOT'
   - To turn the TV off/on, send the remote power key (KEY_POWER) via the TV API (port 8001); in
     standby the TV wakes on Wake-on-LAN. `systemctl reboot` can leave the screen black.
   - Backup/restore of modified files: /opt/backup/tv-root-kit/ (on the TV). Details: README.md
+  - To undo: run ./undo.sh (macOS/Linux) or undo.bat (Windows).
 EOT
 exit 0

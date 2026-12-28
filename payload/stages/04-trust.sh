@@ -6,6 +6,7 @@ FPL_NEW_MD5=b2f5efcbdb0bd792bf74dc304d57fe1a
 CA_BUNDLE_ORIG_MD5=e9a146d885528f321aa957c788a0ec1f
 CA_BUNDLE_NEW_MD5=edb93c9f3331822e827572f6a44041f1
 CA_PEM_ORIG_MD5=2e8daa7a98e2f9005c9a5f1bb0850f36
+CA_PEM_ORIG2_MD5=d7b6d8bd52a4491ba459e4c9f2a29a0d
 CA_PEM_NEW_MD5=69ea6a87afba5abe55fd23726f3494a9
 P=/tmp/kit-payload
 md5of() { md5sum "$1" 2>/dev/null | cut -d' ' -f1; }
@@ -27,9 +28,16 @@ chmod 755 /opt/certfix/boot-fix.sh /opt/certfix/parseinfo-orig.sh
 chsmack -a _ /opt/certfix /opt/certfix/tizen /opt/certfix/ca 2>/dev/null
 chsmack -a _ /opt/certfix/tizen/* /opt/certfix/ca/newcerts/* /opt/certfix/ca/ca.pem /opt/certfix/fingerprint_list.xml /opt/certfix/boot-fix.sh /opt/certfix/parseinfo-orig.sh 2>/dev/null
 
-mkdir -p /opt/backup/tv-root-kit
-[ -f /opt/backup/tv-root-kit/ca-certificate.crt.orig ] || cp /opt/share/ca-certificates/ca-certificate.crt /opt/backup/tv-root-kit/ca-certificate.crt.orig
-[ -f /opt/backup/tv-root-kit/webappservice.db.orig ] || cp /opt/dbspace/.webappservice.db /opt/backup/tv-root-kit/webappservice.db.orig
+BR=/opt/backup/tv-root-kit
+mkdir -p "$BR"
+# only keep a CA bundle backup whose MD5 is the known original; never keep a copy of the updated bundle
+if [ "$(md5of "$BR/ca-certificate.crt.orig")" != "$CA_BUNDLE_ORIG_MD5" ]; then
+  rm -f "$BR/ca-certificate.crt.orig"
+  if [ "$(md5of /opt/share/ca-certificates/ca-certificate.crt)" = "$CA_BUNDLE_ORIG_MD5" ]; then
+    cp /opt/share/ca-certificates/ca-certificate.crt "$BR/ca-certificate.crt.orig"
+  fi
+fi
+[ -f "$BR/webappservice.db.orig" ] || cp /opt/dbspace/.webappservice.db "$BR/webappservice.db.orig"
 
 # ---- CA stores update (add-only: the old roots stay) ----
 # Why: the TV image is old; sites/apps using newer or rotated root CAs fail TLS (HTTPS errors in the
@@ -37,7 +45,7 @@ mkdir -p /opt/backup/tv-root-kit
 # Where:
 #   /opt/share/ca-certificates/ca-certificate.crt  OS/gnutls CA bundle (192 -> 276 certs)
 #   /opt/etc/ssl/certs/                            CApath dir (+84 symlinks -> /opt/certfix/ca/newcerts)
-#   /usr/share/cert/ca.pem                         web-engine bundle, bind mount (263 -> 335 certs)
+#   /usr/share/cert/ca.pem                         web-engine bundle, bind mount (273 -> 335 certs)
 echo "CA update (add-only; old roots stay): OS bundle + CApath (/opt/etc/ssl/certs) + web-engine bundle (/usr/share/cert/ca.pem)"
 CUR_BUNDLE="$(md5of /opt/share/ca-certificates/ca-certificate.crt)"
 PAY_BUNDLE="$(md5of $P/certfix/ca-certificate.crt)"
@@ -76,7 +84,7 @@ CUR_CA_PEM="$(md5of /usr/share/cert/ca.pem)"
 PAY_CA_PEM="$(md5of $P/certfix/ca/ca.pem)"
 if [ "$PAY_CA_PEM" != "$CA_PEM_NEW_MD5" ]; then
   echo "CA.PEM SKIPPED: payload ca.pem corrupted (md5 $PAY_CA_PEM)"
-elif [ "$CUR_CA_PEM" = "$CA_PEM_ORIG_MD5" ] || [ "$CUR_CA_PEM" = "$CA_PEM_NEW_MD5" ]; then
+elif [ "$CUR_CA_PEM" = "$CA_PEM_ORIG_MD5" ] || [ "$CUR_CA_PEM" = "$CA_PEM_ORIG2_MD5" ] || [ "$CUR_CA_PEM" = "$CA_PEM_NEW_MD5" ]; then
   bind_once /opt/certfix/ca/ca.pem /usr/share/cert/ca.pem
 else
   echo "CA.PEM SKIPPED: this firmware's /usr/share/cert/ca.pem differs from the tested one (md5 $CUR_CA_PEM) - not mounted"

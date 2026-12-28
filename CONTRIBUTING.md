@@ -7,19 +7,21 @@ contribution is released under the same license.
 
 - Test changes on a real Samsung Tizen 2.4 TV where possible. The kit touches system files, so a
   change that only looks right on paper is not enough.
-- The tested configuration is listed in the README (UE32K5502, firmware `T-HKMFKDEUC-1260.1`, macOS).
+- The tested configuration is listed in the README (UE32K5502, firmware `T-HKMFKDEUC-1260.1`, macOS
+and Windows 11 Pro).
   Say which model, firmware and computer OS you used in the pull request.
-- Code paths you could not test must stay clearly flagged as untested, the same way the README already
-  flags Windows and Linux. Do not present an untested path as verified.
+- Code paths you could not test must stay clearly flagged as untested, the same way the README
+  flags Linux. Do not present an untested path as verified (Windows installer + undo scripts were
+  tested on Windows 11 Pro, see the README).
 
 ## Before you open a pull request
 
 Run these from the repository root and make sure both pass:
 
 ```sh
-bash -n install.sh
+bash -n install.sh undo.sh
 for f in payload/stages/*.sh payload/certfix/boot-fix.sh; do bash -n "$f"; done
-shellcheck install.sh payload/stages/*.sh
+shellcheck install.sh undo.sh payload/stages/*.sh
 shellcheck --shell=sh payload/certfix/boot-fix.sh
 ```
 
@@ -39,6 +41,11 @@ the ones in the code you touch.
   "Text file busy" on in-place overwrite), verify the MD5, then remount it read-only again.
 - Each optional step stays behind its own `y/N` question. Do not make a step run silently.
 - Cleanup must only delete the kit's own temporary paths (never user data or other backups).
+- Every change an install stage makes needs a matching `18-26-undo-*.sh` stage and a `y/N` question
+  in `undo.sh` and `undo.bat`. Undo stages verify the current file state and the backup MD5/counts
+  before restoring, never overwrite from an unverified backup, and keep the install order reversed.
+- Deleting backups (`/opt/certfix`, `/opt/backup/tv-root-kit`) only happens in the last explicit
+  undo question, and only after the boot hook and mounts are gone.
 
 ## Style
 
