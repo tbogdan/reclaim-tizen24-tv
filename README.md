@@ -174,8 +174,8 @@ match, nothing is overwritten blindly:
    and no route needed.
 
    - The service menu route also contains the UART options (`RS-232 Jack`, `Ext Link Support`,
-     `USB Serial`, `Serial Log`, `Watchdog`, `Hyper UART`, `Hub`). Do **not** change Type, Tuner or
-     do a Factory Reset.
+     `USB Serial`, `Serial Log`, `Hyper UART`, `Hub`). Do **not** change Type, Tuner or do a
+     Factory Reset.
 
    **b) The standard path (documented by Samsung, not what our test TV used):**
    - On the TV: **Apps** → press digits **1-2-3-4-5** on the remote (opens Developer Mode / App
@@ -192,9 +192,9 @@ match, nothing is overwritten blindly:
    - Enter from standby with **INFO → MENU → MUTE → POWER** (see above).
    - Navigate: up/down selects a row, left/right changes a value. Exit: Return/Exit.
    - `Control → Sub Option` (only if you want UART on the USB port): `RS-232 Jack` = **Debug**,
-     `EXT Link Support` = **ON**, `USB Serial` = **ON**, `Serial Log` = **OFF**, `Watchdog` = **OFF**.
-     While set like this, that USB port no longer works as a USB port. Do **not** touch
-     Type / Tuner / Factory Reset.
+     `EXT Link Support` = **ON**, `USB Serial` = **ON**, `Serial Log` = **OFF**.
+     While set like this, that USB port no longer works as a USB port. Leave all other options as
+     they are. Do **not** touch Type / Tuner / Factory Reset.
 
 5. Network ports: TV **8001** (REST/SSAP) and **26101** (SDB).
 
