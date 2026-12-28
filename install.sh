@@ -369,6 +369,9 @@ if [ "$DO_DEBL" = 1 ]; then say "12. Debloat & speedup"; run_stage "$PAYLOAD/sta
 say "Final verification (read-only)"
 rk_run "$PAYLOAD/stages/08-verify.sh" || true
 
+say "Cleanup (TV temp files)"
+rk_run "$PAYLOAD/stages/09-cleanup.sh" || true
+
 say "Done."
 cat <<'EOT'
   - The TV can stay with Developer Mode ON (needed for sdb/root).

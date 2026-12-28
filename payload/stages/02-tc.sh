@@ -5,11 +5,13 @@ MODEL="${MODEL:-}"
 echo "country selected: ${COUNTRY:-<none>} model: ${MODEL:-<auto>}"
 HDB=/opt/usr/apps/org.tizen.homedatacontrol-service/data/data.db
 echo "HDC db: $HDB $([ -f $HDB ] && echo present || echo MISSING)"
+TC_OK=0
 if [ -f "$HDB" ]; then
   sch="$(sqlite3 "$HDB" ".schema table_home_data_disclaimer_info" 2>/dev/null)"
   if ! printf '%s' "$sch" | grep -q isAgreementPut || ! printf '%s' "$sch" | grep -q countryCode; then
     echo "T&C SKIPPED: unexpected table schema in HDC db (this firmware differs from the tested one)"
   else
+    TC_OK=1
     cnt="$(sqlite3 "$HDB" "select count(*) from table_home_data_disclaimer_info;" 2>/dev/null)"
     echo "existing T&C rows: ${cnt:-?}"
     if [ "${cnt:-0}" -gt 0 ]; then
@@ -17,12 +19,17 @@ if [ -f "$HDB" ]; then
       sqlite3 "$HDB" "select id||','||isAgreed||','||isAgreementPut||','||countryCode from table_home_data_disclaimer_info order by disorder;" 2>/dev/null
     elif [ -z "$COUNTRY" ]; then
       echo "T&C SKIPPED: no country selected (COUNTRY empty)"
+      TC_OK=0
     else
       echo "T&C rows missing -> inserting (country=$COUNTRY)"
       sed "s/__COUNTRY__/$COUNTRY/g" /tmp/kit-payload/sql/hdc_disclaimer.sql | sqlite3 "$HDB" && echo "T&C rows inserted (5)"
     fi
     rm -f /opt/usr/apps/org.tizen.homedatacontrol-service/data/data.db-journal
   fi
+fi
+if [ "$TC_OK" != "1" ]; then
+  echo "T&C vconf NOT touched (database not compatible / not patched)"
+  exit 0
 fi
 getv() { /usr/bin/vconftool get "$1" 2>/dev/null | head -1; }
 setv() {

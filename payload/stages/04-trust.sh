@@ -55,15 +55,23 @@ else
 fi
 
 n=0
-while read -r name; do
-  [ -z "$name" ] && continue
-  [ -e "/opt/etc/ssl/certs/$name" ] || { ln -s "/opt/certfix/ca/newcerts/$name.pem" "/opt/etc/ssl/certs/$name" && n=$((n+1)); }
-done < "$P/certfix/newcerts-links.txt"
-echo "CApath symlinks added now: $n ; total entries: $(ls /opt/etc/ssl/certs | wc -l)"
+if [ -d /opt/etc/ssl/certs ]; then
+  while read -r name; do
+    [ -z "$name" ] && continue
+    [ -e "/opt/etc/ssl/certs/$name" ] || { ln -s "/opt/certfix/ca/newcerts/$name.pem" "/opt/etc/ssl/certs/$name" && n=$((n+1)); }
+  done < "$P/certfix/newcerts-links.txt"
+  echo "CApath symlinks added now: $n ; total entries: $(ls /opt/etc/ssl/certs | wc -l)"
+else
+  echo "CApath SKIPPED: /opt/etc/ssl/certs not present on this firmware"
+fi
 
 # ---- mounts (only verified pieces) ----
 mount --make-rprivate /opt 2>/dev/null || true
-bind_once /opt/certfix/tizen /usr/share/cert-svc/certs/code-signing/tizen
+if [ "$FPL_OK" = "1" ]; then
+  bind_once /opt/certfix/tizen /usr/share/cert-svc/certs/code-signing/tizen
+else
+  echo "TRUST STORE SKIPPED: fingerprint_list.xml does not match the tested firmware - Tizen roots not mounted"
+fi
 CUR_CA_PEM="$(md5of /usr/share/cert/ca.pem)"
 PAY_CA_PEM="$(md5of $P/certfix/ca/ca.pem)"
 if [ "$PAY_CA_PEM" != "$CA_PEM_NEW_MD5" ]; then

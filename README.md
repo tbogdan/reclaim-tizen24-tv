@@ -92,10 +92,16 @@ Full details are in *Requirements on the TV* and *Requirements on the computer* 
 
 **Any other model, firmware version or Tizen version is untested.** The kit still runs on another
 model if you confirm it: it shows a warning for the untested model and continues only when you
-answer `y` (or `N` to abort). Every step is then checked against the tested firmware's MD5 sums
-before it touches anything — if a file differs, that step skips itself with a warning instead of
-being applied, so an unknown firmware only loses the steps it does not match, nothing is overwritten
-blindly. Steps that are pure checks or add-only are still safe to run.
+answer `y` (or `N` to abort). Every step is then checked against the tested firmware before it
+touches anything — if a file MD5, database schema or target path differs, that step skips itself
+with a warning instead of being applied, so an unknown firmware only loses the steps it does not
+match, nothing is overwritten blindly:
+- Terms & Conditions: HDC table schema must match; if it does not, neither the DB nor vconf is touched
+- Apps panel: original `app.js`/`distribution.min.js` MD5 must match; `widgetinfo` is updated only then
+- Trust store: `fingerprint_list.xml` MD5 must match (original/previous/new); otherwise no Tizen roots are mounted
+- CA updates: each store (`ca-certificate.crt`, `ca.pem`, CApath dir) is checked separately and skipped if it differs / is absent
+- Firstscreen popups, boot hook, app installs: MD5 / SHA-256 guards as listed below
+- Cleanup removes only the kit's own temporary paths; backups stay in one directory (`/opt/backup/tv-root-kit/`)
 
 ## Requirements on the TV (minimum)
 
@@ -277,6 +283,9 @@ you see on the TV. A skipped step uploads, downloads and writes nothing. What ea
 7. **Debloat & speedup** — removes the leftover test app if present and sends `SIGSTOP` to `save_error_log`
    (CPU busy ~76% → ~5% in our measurement).
 8. **Final verification** — always runs. Read-only; it changes nothing.
+9. **Cleanup** — always runs. Removes the kit's own temporary files from the TV (`/tmp/kit-*`,
+   `/tmp/rkit-*`, any leftover patch temp files). It never touches user data or backups you made;
+   the kit keeps **one small backup directory** only: `/opt/backup/tv-root-kit/`.
 
 ### Running only some steps
 

@@ -305,6 +305,10 @@ echo == Final verification ^(read-only^)
 call :stage 08-verify.sh
 
 echo.
+echo == Cleanup ^(TV temp files^)
+call :stage 09-cleanup.sh
+
+echo.
 echo == Done.
 echo   - The TV can stay with Developer Mode ON ^(needed for sdb/root^).
 echo   - On every boot ^(if the boot hook was installed^), boot-fix.sh re-applies the mounts, deletes the journals and stops save_error_log.
