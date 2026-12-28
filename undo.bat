@@ -153,7 +153,7 @@ call :ask "2) webappservice.db: restore the snapshot from the trust step and cle
 if not errorlevel 1 set "DO_DB=1"
 call :ask "3) Kit-installed apps: uninstall StremioK01, Tzn24MedPl and InetSpd001 (their app settings are lost)?"
 if not errorlevel 1 set "DO_APPS=1"
-call :ask "4) save_error_log: resume it (undo debloat freeze; the removed FreeMyTVio test app is NOT restored)?"
+call :ask "4) save_error_log: resume it (undo debloat freeze; removed bloat apps won't be restored)?"
 if not errorlevel 1 set "DO_DEBL=1"
 call :ask "5) Firstscreen popups: restore the original files (the boot popups come back)?"
 if not errorlevel 1 set "DO_FS=1"

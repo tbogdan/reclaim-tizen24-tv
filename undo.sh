@@ -227,7 +227,7 @@ DO_BOOT=0; DO_APPS=0; DO_DEBL=0; DO_FS=0; DO_TRUST=0; DO_PANEL=0; DO_TC=0; DO_DB
 ask "1) Boot hook: restore the original /opt/etc/parseinfo.sh (recommended first - stops re-applying fixes at boot)?" && DO_BOOT=1
 ask "2) webappservice.db: restore the snapshot from the trust step and clear kit app rows?" && DO_DB=1
 ask "3) Kit-installed apps: uninstall StremioK01, Tzn24MedPl and InetSpd001 (their app settings are lost)?" && DO_APPS=1
-ask "4) save_error_log: resume it (undo debloat freeze; the removed FreeMyTVio test app is NOT restored)?" && DO_DEBL=1
+ask "4) save_error_log: resume it (undo debloat freeze; removed bloat apps won't be restored)?" && DO_DEBL=1
 ask "5) Firstscreen popups: restore the original files (the boot popups come back)?" && DO_FS=1
 ask "6) Trust store + CA update: unmount, restore the OS CA bundle, remove added CApath links and /opt/certfix?" && DO_TRUST=1
 ask "7) Apps panel: restore the original panel files (the panel bug comes back)?" && DO_PANEL=1

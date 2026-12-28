@@ -6,5 +6,5 @@ for c in /proc/[0-9]*/comm; do
   kill -CONT "$p" 2>/dev/null && { echo "CONT save_error_log pid $p"; n=$((n+1)); }
 done
 echo "save_error_log resumed: $n process(es) (the boot hook stops it again after the next boot unless the hook was undone)"
-echo "note: the removed leftover test app FreeMyTVio is not restored"
+echo "note: removed bloat apps won't be restored"
 exit 0

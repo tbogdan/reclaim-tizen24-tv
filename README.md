@@ -453,7 +453,7 @@ connect through sdb (Direct, or the relay on `127.0.0.1:26199`; an already conne
 | 1. Boot hook | Restores the original `/opt/etc/parseinfo.sh` (from `/opt/backup/tv-root-kit/parseinfo.sh.orig`, validated against the known original MD5; falls back to `/opt/certfix/parseinfo-orig.sh`). Fixes are no longer re-applied at boot. | `23-undo-boothook.sh` |
 | 2. `webappservice.db` | Restores the snapshot taken before the kit registered apps (`webappservice.db.orig`) and clears the `widgetinfo` rows for the kit apps. It is not a factory-original database; if apps stay installed their Smart Hub entries disappear until you re-run the installer. | `25-undo-webappservice-db.sh` |
 | 3. Kit apps | Uninstalls `StremioK01`, `Tzn24MedPl` and `InetSpd001` if present (`wrt-installer -un`), removes their `widgetinfo` rows and icons. App settings are lost. | `24-undo-optional-apps.sh` |
-| 4. `save_error_log` | Sends `SIGCONT` so the daemon runs again (only until the next boot if the boot hook is still installed). The removed `FreeMyTVio` test app is **not** restored. | `19-undo-debloat.sh` |
+| 4. `save_error_log` | Sends `SIGCONT` so the daemon runs again (only until the next boot if the boot hook is still installed). Removed bloat apps won't be restored. | `19-undo-debloat.sh` |
 | 5. Firstscreen popups | Restores the original `DAO.js` and `distribution.min.js` on the root filesystem (backups validated by MD5; remount rw, rename swap, remount ro). The boot popups come back. | `22-undo-firstscreen.sh` |
 | 6. Trust + CA | Unmounts the trust/CA bind mounts (originals reappear), restores `/opt/share/ca-certificates/ca-certificate.crt` **only if** the backup matches the original bundle MD5 (otherwise the add-only bundle is left as is), removes the CApath symlinks that point into `/opt/certfix/ca/newcerts`, removes `/opt/certfix` (kept if firstscreen is still bind-mounted). | `21-undo-trust.sh` |
 | 7. Apps panel | Restores the original `app.js` / `distribution.min.js` from `/usr/apps/org.volt.apps/src_original` only when the patched files have the expected MD5. | `20-undo-apps-panel.sh` |
@@ -465,7 +465,7 @@ temp files). Restart the TV from the remote (`KEY_POWER` + Wake-on-LAN, or a pow
 services reload the restored files. Running `install.sh` / `install.bat` again re-applies anything
 you undo.
 
-Not everything is reversible: the `FreeMyTVio` leftover test app removed by debloat is gone, and
+Not everything is reversible: bloat apps removed by debloat won't be restored, and
 undoing T&C/panel/popups brings the original TV problems back by design. Undoing the apps panel or
 T&C is not needed for a clean TV — it exists so you can return the TV to its pre-kit state.
 
