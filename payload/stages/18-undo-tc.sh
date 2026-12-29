@@ -44,5 +44,5 @@ if [ -f "$BK/vconf-tc.orig" ]; then
 else
   echo "T&C vconf UNDO SKIPPED: no backup ($BK/vconf-tc.orig missing)"
 fi
-[ "$changed" = 1 ] && echo "T&C patched values restored (T&C screen may return until the next fix)"
+[ "$changed" = 1 ] && echo "T&C patched values restored (T&C screen may reappear until the kit is applied again)"
 exit 0

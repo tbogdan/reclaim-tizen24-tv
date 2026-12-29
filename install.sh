@@ -325,7 +325,7 @@ ok "root shell (uid=0) via vd_appinstall bridge"
 
 # ---------- ask BEFORE anything is patched ----------
 say "4. What should be patched? (answer y only for the problems you actually see on the TV)"
-DO_TC=0; DO_PANEL=0; DO_TRUST=0; DO_FS=0; DO_BOOT=0; DO_DEBL=0
+DO_TC=0; DO_PANEL=0; DO_TRUST=0; DO_FS=0; DO_BOOT=0; DO_DEBL=0; DO_EXTDEBL=0
 DO_STREMIOK=0; DO_MEDIA=0; DO_INET=0
 ask "Terms & Conditions: is the TV stuck on the Terms & Conditions screen (error 2014506-1)? Patch the T&C database?" && DO_TC=1
 ask "Apps panel: does it stay on loading / show no apps / remote keys do nothing? Patch the Apps panel?" && DO_PANEL=1
@@ -345,10 +345,14 @@ if [ "$DO_STREMIOK" = 1 ] || [ "$DO_MEDIA" = 1 ] || [ "$DO_INET" = 1 ]; then
     fi
   fi
 fi
-if [ "$DO_TRUST" = 1 ] || [ "$DO_FS" = 1 ]; then
+ask "Extended debloat watcher: also stop telemetry/auto-update/logging services and drop the YouTube/Netflix boot preloads (~250 MB RAM; runs ~170 s each boot; needs the boot hook)?" && DO_EXTDEBL=1
+if [ "$DO_TRUST" = 1 ] || [ "$DO_FS" = 1 ] || [ "$DO_EXTDEBL" = 1 ]; then
   ask "Keep those fixes after every reboot (boot hook in /opt/etc/parseinfo.sh)?" && DO_BOOT=1
 fi
-ask "Debloat & cleanup / speedup: remove the leftover test app (if any) and stop the save_error_log CPU hog?" && DO_DEBL=1
+if [ "$DO_EXTDEBL" = 1 ] && [ "$DO_BOOT" != 1 ]; then
+  wr "Extended debloat will run once now; choose the boot hook when re-running to keep it active after reboot."
+fi
+ask "Debloat & cleanup / speedup: remove the leftover FreeMyTVio test app (if any) and stop the save_error_log CPU hog?" && DO_DEBL=1
 
 COUNTRY=""
 if [ "$DO_TC" = 1 ]; then
@@ -362,7 +366,7 @@ if [ "$DO_TC" = 1 ]; then
 fi
 
 NEED_PAYLOAD=0
-if [ "$DO_TC" = 1 ] || [ "$DO_PANEL" = 1 ] || [ "$DO_TRUST" = 1 ] || [ "$DO_FS" = 1 ] || [ "$DO_BOOT" = 1 ] || [ "$DO_STREMIOK" = 1 ] || [ "$DO_MEDIA" = 1 ] || [ "$DO_INET" = 1 ]; then NEED_PAYLOAD=1; fi
+if [ "$DO_TC" = 1 ] || [ "$DO_PANEL" = 1 ] || [ "$DO_TRUST" = 1 ] || [ "$DO_FS" = 1 ] || [ "$DO_BOOT" = 1 ] || [ "$DO_EXTDEBL" = 1 ] || [ "$DO_STREMIOK" = 1 ] || [ "$DO_MEDIA" = 1 ] || [ "$DO_INET" = 1 ]; then NEED_PAYLOAD=1; fi
 if [ "$NEED_PAYLOAD" = 1 ]; then
   say "6. Uploading payload to the TV"
   TAR_OPTS=(--exclude=.DS_Store --exclude='._*')
@@ -385,6 +389,7 @@ if [ "$DO_MEDIA" = 1 ]; then install_app "$APP_MEDIA_NAME" "$APP_MEDIA_URL" "$AP
 if [ "$DO_INET" = 1 ]; then install_app "$APP_INET_NAME" "$APP_INET_URL" "$APP_INET_SHA" "$APP_INET_SQL" "$APP_INET_STAGE"; fi
 
 if [ "$DO_DEBL" = 1 ]; then say "12. Debloat & speedup"; run_stage "$PAYLOAD/stages/07-debloat.sh" "debloat"; fi
+if [ "$DO_EXTDEBL" = 1 ]; then say "12b. Extended debloat watcher"; run_stage "$PAYLOAD/stages/07b-debloat-extended.sh" "extended debloat"; fi
 
 say "Final verification (read-only)"
 rk_run "$PAYLOAD/stages/08-verify.sh" || true
@@ -396,7 +401,8 @@ say "Done."
 cat <<'EOT'
   - The TV can stay with Developer Mode ON (needed for sdb/root).
   - On every boot (if the boot hook was installed), boot-fix.sh (via /opt/etc/parseinfo.sh)
-    re-applies the mounts, deletes the journals and stops save_error_log.
+    re-applies the mounts, deletes the journals, stops save_error_log and starts the debloat
+    watcher if installed.
   - To turn the TV off/on, send the remote power key (KEY_POWER) via the TV API (port 8001); in
     standby the TV wakes on Wake-on-LAN. `systemctl reboot` can leave the screen black.
   - Backup/restore of modified files: /opt/backup/tv-root-kit/ (on the TV). Details: README.md

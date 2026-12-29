@@ -114,6 +114,7 @@ if not defined SERIAL if defined DEV_IP (
 if not defined SERIAL (
   echo   ! The TV only accepts connections whose source address equals developerIP=%DEV_IP%.
   echo   ! If %DEV_IP% is an alias on this PC, add a static route on the router: 192.168.250.0/24 -^> this computer's LAN IP.
+  echo   ! Add the alias / route ^(README.md section 3^) or set Developer Mode -^> Host PC IP = this computer and restart the TV.
   echo [ERROR] Cannot connect via sdb. Check the TV is on, Developer Mode is ON, and port 26101 is reachable.
   goto :fail
 )
@@ -153,7 +154,7 @@ call :ask "2) webappservice.db: restore the snapshot from the trust step and cle
 if not errorlevel 1 set "DO_DB=1"
 call :ask "3) Kit-installed apps: uninstall StremioK01, Tzn24MedPl and InetSpd001 (their app settings are lost)?"
 if not errorlevel 1 set "DO_APPS=1"
-call :ask "4) save_error_log: resume it (undo debloat freeze; removed bloat apps won't be restored)?"
+call :ask "4) Debloat: resume save_error_log, stop/remove the debloat watcher (removed bloat apps won't be restored)?"
 if not errorlevel 1 set "DO_DEBL=1"
 call :ask "5) Firstscreen popups: restore the original files (the boot popups come back)?"
 if not errorlevel 1 set "DO_FS=1"
@@ -225,7 +226,7 @@ echo.
 echo == Done.
 echo   - Restored files come from /opt/backup/tv-root-kit/ ^(on the TV^).
 echo   - Restart the TV ^(remote KEY_POWER -^> Wake-on-LAN, or power cycle^) so services reload the restored files.
-echo   - Starting Developer Mode and the T^&C/panel/popup problems come back when their fixes are undone; you can re-run install.bat at any time.
+echo   - Undoing a fix brings its original TV problem back ^(T^&C screen / Apps panel / boot popups^). You can re-run install.bat at any time.
 exit /b 0
 
 rem ================= subroutines =================

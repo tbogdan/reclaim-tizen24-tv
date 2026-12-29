@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for looking at this project. It is GPL-3.0-or-later (see [LICENSE](LICENSE)), and every
+This project is GPL-3.0-or-later (see [LICENSE](LICENSE)), and every
 contribution is released under the same license.
 
 ## Testing
@@ -20,8 +20,8 @@ Run these from the repository root and make sure both pass:
 
 ```sh
 bash -n install.sh undo.sh
-for f in payload/stages/*.sh payload/certfix/boot-fix.sh; do bash -n "$f"; done
-shellcheck install.sh undo.sh payload/stages/*.sh
+for f in payload/stages/*.sh payload/certfix/boot-fix.sh payload/certfix/debloat-watch.sh; do bash -n "$f"; done
+shellcheck install.sh undo.sh payload/stages/*.sh payload/certfix/debloat-watch.sh
 shellcheck --shell=sh payload/certfix/boot-fix.sh
 ```
 
@@ -46,6 +46,14 @@ the ones in the code you touch.
   before restoring, never overwrite from an unverified backup, and keep the install order reversed.
 - Deleting backups (`/opt/certfix`, `/opt/backup/tv-root-kit`) only happens in the last explicit
   undo question, and only after the boot hook and mounts are gone.
+- The extended debloat watcher's stop list is frozen and MD5-checked by `boot-fix.sh`; do not add
+  `wfd-manager`, `ScreenMirroring`, `screen_sharing`, `acm-service`, TV Plus or `slive-provider` to
+  its boot loop (orphaned processes / network outage risk). Keep `org.tizen.netflixlowmem` active,
+  and only kill preloads whose process cgroup is `/background` or `/BOOTBOOSTER`.
+- Generic fallbacks for other models must be additive/targeted and fail closed: check the existing
+  file/table/pattern first, keep backups with checksums, verify the result, and skip untouched if
+  anything is unexpected. Never overwrite a foreign firmware file with a tested-model payload just
+  because its MD5 differs.
 
 ## Style
 

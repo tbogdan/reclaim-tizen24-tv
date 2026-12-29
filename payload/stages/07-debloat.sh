@@ -1,12 +1,23 @@
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH
 if [ -d /opt/usr/apps/FreeMyTVio ]; then
-  rm -f /opt/dbspace/.pkgmgr_parser.db-journal
-  /usr/bin/wrt-installer -un FreeMyTVio 2>&1 | tail -1
-  rm -f /opt/dbspace/.pkgmgr_parser.db-journal
-  echo "removed leftover FreeMyTVio"
+  if [ -x /usr/bin/wrt-installer ]; then
+    rm -f /opt/dbspace/.pkgmgr_parser.db-journal
+    out="$(/usr/bin/wrt-installer -un FreeMyTVio 2>&1)"; rc=$?
+    echo "$out" | tail -1
+    rm -f /opt/dbspace/.pkgmgr_parser.db-journal
+    if [ "$rc" = 0 ]; then
+      echo "removed leftover FreeMyTVio"
+    else
+      echo "FreeMyTVio removal FAILED (rc=$rc)"
+    fi
+  else
+    echo "FreeMyTVio present but /usr/bin/wrt-installer missing - left untouched"
+  fi
 else
   echo "no FreeMyTVio leftover"
 fi
+# Suspend save_error_log now (it burns two CPU cores); boot-fix.sh re-stops it each
+# boot, and 19-undo-debloat.sh sends SIGCONT to resume it.
 for c in /proc/[0-9]*/comm; do
   [ "$(cat "$c" 2>/dev/null)" = "save_error_log" ] || continue
   p=${c#/proc/}; p=${p%/comm}

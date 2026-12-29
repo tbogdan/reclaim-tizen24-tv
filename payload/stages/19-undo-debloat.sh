@@ -1,4 +1,15 @@
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH
+w=0
+for p in /proc/[0-9]*; do
+  c="$(tr '\0' ' ' 2>/dev/null < "$p/cmdline")"
+  case "$c" in *"/opt/certfix/debloat-watch.sh"*)
+    kill -9 "${p#/proc/}" 2>/dev/null && { echo "stopped debloat watcher pid ${p#/proc/}"; w=$((w+1)); }
+    ;;
+  esac
+done
+if [ -f /opt/certfix/debloat-watch.sh ]; then
+  rm -f /opt/certfix/debloat-watch.sh && echo "removed /opt/certfix/debloat-watch.sh"
+fi
 n=0
 for c in /proc/[0-9]*/comm; do
   [ "$(cat "$c" 2>/dev/null)" = "save_error_log" ] || continue

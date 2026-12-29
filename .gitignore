@@ -4,3 +4,4 @@ __pycache__/
 .orchestrator-run/
 .serena/
 .claude/
+docs/

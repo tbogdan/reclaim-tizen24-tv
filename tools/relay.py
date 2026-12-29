@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# Tiny TCP relay so sdb can reach the TV while the TV expects "Host PC IP" = another local address.
+# Tiny TCP relay so sdb can reach the TV: sdb connects to 127.0.0.1:<listen_port>; the outgoing
+# connection uses <source_ip>, which must be the "Host PC IP" configured in the TV's Developer Mode.
 # usage: relay.py <listen_port> <tv_ip> <tv_port> <source_ip>
 import socket, threading, sys
 

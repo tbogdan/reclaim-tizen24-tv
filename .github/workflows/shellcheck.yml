@@ -19,7 +19,7 @@ jobs:
         run: |
           set -e
           bash -n install.sh undo.sh
-          for f in payload/stages/*.sh payload/certfix/boot-fix.sh; do
+          for f in payload/stages/*.sh payload/certfix/boot-fix.sh payload/certfix/debloat-watch.sh; do
             bash -n "$f"
           done
 
@@ -27,5 +27,5 @@ jobs:
       # Only error-severity findings fail the job; warnings and notes are printed but do not.
       - name: shellcheck (errors fail the job)
         run: |
-          shellcheck --shell=bash -S error install.sh undo.sh payload/stages/*.sh
+          shellcheck --shell=bash -S error install.sh undo.sh payload/stages/*.sh payload/certfix/debloat-watch.sh
           shellcheck --shell=sh -S error payload/certfix/boot-fix.sh

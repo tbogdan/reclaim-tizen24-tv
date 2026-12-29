@@ -100,7 +100,7 @@ if not "%DEVMODE%"=="1" (
   echo     A^) Service menu ^(Hyper UART^) - how the test TV was enabled, works even if Apps is blocked:
   echo        - TV in standby, remote: INFO -^> MENU -^> MUTE -^> POWER ^(alt: MUTE -^> 1 -^> 8 -^> 2 -^> POWER^)
   echo        - Control -^> Sub Option -^> Hyper UART = AT-HUB 1 ^(our TV; the TV stores HyperUART number 6 -^> developerIP 192.168.250.6^)
-  echo          Other Hyper UART choices are expected to work the same way ^(only AT-HUB 1 was tested; it stores number 6^)
+  echo          Other Hyper UART choices ^(numbers 1..10^) are expected to work the same way ^(only AT-HUB 1 was tested; it stores number 6^)
   echo        - the TV sets developerIP 192.168.250.N and starts sdbd; give this PC that address ^(+ router static route 192.168.250.0/24 -^> %PC_IP%^), run again
   echo     B^) Standard: Apps -^> 1-2-3-4-5 -^> Developer Mode ON -^> Host PC IP = this computer -^> reboot
   goto :fail
@@ -166,6 +166,7 @@ set "DO_TRUST="
 set "DO_FS="
 set "DO_BOOT="
 set "DO_DEBL="
+set "DO_EXTDEBL="
 set "DO_STREMIOK="
 set "DO_MEDIA="
 set "DO_INET="
@@ -189,7 +190,7 @@ if defined DO_INET goto :q_trust_for_apps
 goto :q_after_apps
 :q_trust_for_apps
 if defined DO_TRUST goto :q_after_apps
-echo   ! Installing apps needs the certificate trust fix: it adds the kit's own root certificate to the TV.
+echo   ! Installing apps needs the certificate trust fix: it adds the kit's own root certificate to the TV ^(the apps are signed locally with it^).
 call :ask "Apply the certificate trust store + CA update now (required for apps)?"
 if not errorlevel 1 set "DO_TRUST=1"
 if errorlevel 1 (
@@ -199,14 +200,18 @@ if errorlevel 1 (
   set "DO_INET="
 )
 :q_after_apps
+call :ask "Extended debloat watcher: also stop telemetry/auto-update/logging services and drop the YouTube/Netflix boot preloads (~250 MB RAM; runs ~170 s each boot; needs the boot hook)?"
+if not errorlevel 1 set "DO_EXTDEBL=1"
 if defined DO_TRUST goto :q_boot
 if defined DO_FS goto :q_boot
+if defined DO_EXTDEBL goto :q_boot
 goto :q_debloat
 :q_boot
 call :ask "Keep those fixes after every reboot (boot hook in /opt/etc/parseinfo.sh)?"
 if not errorlevel 1 set "DO_BOOT=1"
+if defined DO_EXTDEBL if not defined DO_BOOT echo   ! Extended debloat will run once now; choose the boot hook when re-running to keep it active after reboot.
 :q_debloat
-call :ask "Debloat & cleanup / speedup: remove the leftover test app (if any) and stop the save_error_log CPU hog?"
+call :ask "Debloat & cleanup / speedup: remove the leftover FreeMyTVio test app (if any) and stop the save_error_log CPU hog?"
 if not errorlevel 1 set "DO_DEBL=1"
 
 rem ---------- country (only when T&C are patched) ----------
@@ -237,6 +242,7 @@ if defined DO_PANEL set "NEED_PAYLOAD=1"
 if defined DO_TRUST set "NEED_PAYLOAD=1"
 if defined DO_FS set "NEED_PAYLOAD=1"
 if defined DO_BOOT set "NEED_PAYLOAD=1"
+if defined DO_EXTDEBL set "NEED_PAYLOAD=1"
 if defined DO_STREMIOK set "NEED_PAYLOAD=1"
 if defined DO_MEDIA set "NEED_PAYLOAD=1"
 if defined DO_INET set "NEED_PAYLOAD=1"
@@ -267,12 +273,12 @@ call :stage 02-tc.sh
 :skip_tc
 if not defined DO_PANEL goto :skip_panel
 echo.
-echo == 8. Apps panel patch ^(with md5 compatibility checks^)
+echo == 8. Apps panel patch
 call :stage 03-panel.sh
 :skip_panel
 if not defined DO_TRUST goto :skip_trust
 echo.
-echo == 9. Certificate trust store + CA update ^(with md5 compatibility checks^)
+echo == 9. Certificate trust store + CA update ^(OS + browser CA bundles, add-only^)
 call :stage 04-trust.sh
 :skip_trust
 if not defined DO_FS goto :skip_fs
@@ -302,6 +308,11 @@ echo.
 echo == 12. Debloat ^& speedup
 call :stage 07-debloat.sh
 :skip_debl
+if not defined DO_EXTDEBL goto :skip_extdebl
+echo.
+echo == 12b. Extended debloat watcher
+call :stage 07b-debloat-extended.sh
+:skip_extdebl
 
 rem ---------- final verification ----------
 echo.
@@ -315,7 +326,7 @@ call :stage 09-cleanup.sh
 echo.
 echo == Done.
 echo   - The TV can stay with Developer Mode ON ^(needed for sdb/root^).
-echo   - On every boot ^(if the boot hook was installed^), boot-fix.sh re-applies the mounts, deletes the journals and stops save_error_log.
+echo   - On every boot ^(if the boot hook was installed^), boot-fix.sh ^(via /opt/etc/parseinfo.sh^) re-applies the mounts, deletes the journals, stops save_error_log and starts the debloat watcher if installed.
 echo   - To turn the TV off/on, send the remote power key ^(KEY_POWER^) via the TV API ^(port 8001^); in standby the TV wakes on Wake-on-LAN. `systemctl reboot` can leave the screen black.
 echo   - Backup/restore of modified files: /opt/backup/tv-root-kit/ ^(on the TV^). Details: README.md
 echo   - To undo: run undo.bat ^(Windows^) or undo.sh ^(macOS/Linux^).
