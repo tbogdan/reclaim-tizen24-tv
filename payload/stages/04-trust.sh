@@ -164,7 +164,7 @@ if [ -d "$TIZEN_REAL" ] && ! is_mounted "$TIZEN_REAL"; then
     fi
   done
 fi
-chsmack -a _ /opt/certfix /opt/certfix/tizen /opt/certfix/ca 2>/dev/null
+chsmack -a _ /opt/certfix /opt/certfix/tizen /opt/certfix/ca /opt/certfix/ca/newcerts 2>/dev/null
 chsmack -a _ /opt/certfix/tizen/* /opt/certfix/ca/newcerts/* /opt/certfix/ca/ca.pem /opt/certfix/fingerprint_list.xml 2>/dev/null
 
 BR=/opt/backup/tv-root-kit
@@ -229,7 +229,14 @@ n=0
 if [ -d /opt/etc/ssl/certs ]; then
   while read -r name; do
     [ -z "$name" ] && continue
-    [ -e "/opt/etc/ssl/certs/$name" ] || { ln -s "/opt/certfix/ca/newcerts/$name.pem" "/opt/etc/ssl/certs/$name" && n=$((n+1)); }
+    link="/opt/etc/ssl/certs/$name"
+    [ -e "$link" ] || { ln -s "/opt/certfix/ca/newcerts/$name.pem" "$link" && n=$((n+1)); }
+    # Apps can only follow links labelled "_"; label old kit links too, so a rerun repairs them.
+    if [ -L "$link" ]; then
+      case "$(readlink "$link")" in
+        /opt/certfix/ca/newcerts/*) chsmack -a _ "$link" 2>/dev/null ;;
+      esac
+    fi
   done < "$P/certfix/newcerts-links.txt"
   echo "CApath symlinks added now: $n ; total entries: $(ls /opt/etc/ssl/certs | wc -l)"
 else

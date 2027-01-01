@@ -404,7 +404,7 @@ tested firmware (MD5 checksums baked into the scripts):
 | `/opt/etc/parseinfo.sh` (boot hook) | Known original → tested wrapper. Other firmware: a regular shell-script `parseinfo.sh` (starts with `#!`, not an existing awk wrapper) is copied to `/opt/certfix/parseinfo-orig.sh` and backed up with `.orig.md5`, then wrapped with the same awk wrapper; undo restores only when the current file is the kit wrapper and the backup matches its recorded MD5. Existing foreign awk wrapper → skipped |
 | T&C database | `table_home_data_disclaimer_info` must have all 33 expected columns; INSERT uses explicit column names in a transaction (with atomic copy+rename fallback for a busy DB), then verifies 5 rows; missing columns / failed write → DB and vconf untouched |
 | HDC / apps DB fixes | row counts / already-agreed checks before writing |
-| Cleanup (`09-cleanup.sh`) | removes only the kit's own `/tmp` paths; never touches user data or other backups |
+| Cleanup (`09-cleanup.sh`) | removes only the kit's own `/tmp` paths; never touches user data or other backups; makes `/opt/certfix` and `/opt/backup/tv-root-kit` owned by root and writable only by root (also removes write access for others from `/opt/backup` itself) |
 | Optional apps | SHA-256 of the downloaded upstream `.wgt` must match the pinned value before anything is signed; `wrt-installer` must report `installation was successful` before the app is registered in the app list; otherwise nothing is registered |
 
 Before changing files the kit keeps **one backup directory** on the TV:
