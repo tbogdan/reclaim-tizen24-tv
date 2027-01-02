@@ -1,48 +1,79 @@
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH
-BK=/opt/backup/tv-root-kit
 HDB=/opt/usr/apps/org.tizen.homedatacontrol-service/data/data.db
-md5of() { md5sum "$1" 2>/dev/null | cut -d' ' -f1; }
 changed=0
-if [ -f "$BK/hdc-data.db.orig" ]; then
-  cnt="$(sqlite3 "$HDB" ".timeout 5000" "select count(*) from table_home_data_disclaimer_info;" 2>/dev/null)"
-  echo "HDC db rows now: ${cnt:-?}"
-  if [ "${cnt:-x}" = "5" ]; then
-    rm -f "$HDB.kitnew"
-    cp -a "$HDB" "$HDB.kitnew"
-    if sqlite3 "$HDB.kitnew" ".timeout 5000" ".restore '$BK/hdc-data.db.orig'" 2>&1; then
-      rm -f "${HDB}.kitnew-journal" "${HDB}-journal"
-      mv "$HDB.kitnew" "$HDB"
-      echo "HDC db restored from backup via rename (rows now: $(sqlite3 "$HDB" ".timeout 5000" "select count(*) from table_home_data_disclaimer_info;" 2>/dev/null))"
-      echo "note: restart the TV if the running HDC service still uses the old database"
-      changed=1
-    else
-      rm -f "$HDB.kitnew" "${HDB}.kitnew-journal"
-      echo "T&C DB UNDO FAILED: could not restore the backup copy"
-    fi
+FAIL=0
+STATE="$(db_state "$HDB")"
+cnt=
+[ "$STATE" = ok ] && cnt="$(hdc_rows "$HDB")"
+echo "HDC db: $STATE, rows now: ${cnt:-?}"
+if [ "$STATE" = unknown ]; then
+  echo "T&C DB UNDO FAILED: the database cannot be read now (another program can be using it); left untouched. Restart the TV, then run the undo again."
+  FAIL=1
+elif [ "$STATE" = ok ] && [ -z "$cnt" ]; then
+  echo "T&C DB UNDO SKIPPED: the database has no T&C table - left untouched"
+elif [ "$cnt" = 0 ]; then
+  echo "T&C DB UNDO SKIPPED: the database has no T&C rows"
+elif [ -n "$cnt" ] && ! hdc_patched "$HDB"; then
+  echo "T&C DB UNDO SKIPPED: expected the 5 kit-inserted rows, found $cnt other rows - left untouched"
+elif valid_backup hdc-data.db.orig && [ -d "${HDB%/*}" ]; then
+  if restore_db hdc-data.db.orig "$HDB" && [ "$(hdc_rows "$HDB")" = 0 ]; then
+    echo "HDC db restored from backup via rename (rows now: $(hdc_rows "$HDB"))"
+    changed=1
   else
-    echo "T&C DB UNDO SKIPPED: expected 5 kit-inserted rows, found ${cnt:-?} - left untouched"
+    echo "T&C DB UNDO FAILED: could not restore the backup copy"
+    FAIL=1
   fi
+elif [ -n "$cnt" ]; then
+  # no valid backup, but the 5 rows are exactly the ones that the kit inserted
+  if cp -a "$HDB" "$HDB.kitnew" && sqlite3 "$HDB.kitnew" ".timeout 5000" "DELETE FROM table_home_data_disclaimer_info where $HDC_KIT_ROWS;" 2>/dev/null &&
+     [ "$(hdc_rows "$HDB.kitnew")" = 0 ] && place_db "$HDB" && [ "$(hdc_rows "$HDB")" = 0 ]; then
+    echo "HDC db: no valid backup - the 5 kit rows were deleted instead"
+    changed=1
+  else
+    rm -f "$HDB.kitnew"
+    echo "T&C DB UNDO FAILED: no valid backup, and the kit rows could not be deleted"
+    FAIL=1
+  fi
+elif [ "$STATE" = damaged ] || { have_backup hdc-data.db.orig && [ -d "${HDB%/*}" ]; }; then
+  echo "T&C DB UNDO FAILED: the database is $STATE, and there is no valid backup. Put a whole copy of it back at $HDB, then run the undo again."
+  FAIL=1
 else
-  echo "T&C DB UNDO SKIPPED: no backup ($BK/hdc-data.db.orig missing)"
+  echo "T&C DB UNDO SKIPPED: no database and no backup"
 fi
-if [ -f "$BK/vconf-tc.orig" ]; then
-  getv() { /usr/bin/vconftool get "$1" 2>/dev/null | head -1; }
-  while IFS='|' read -r key raw; do
-    [ -z "$key" ] && continue
-    key="$(printf '%s' "$key" | tr -d '\r')"
-    typ="$(printf '%s' "$raw" | cut -d, -f2 | tr -d '\r')"
-    val="$(printf '%s' "$raw" | cut -d, -f3- | tr -d '\r')"
-    [ -z "$val" ] && { echo "vconf restore skipped (no previous value): $key"; continue; }
-    [ -z "$typ" ] && typ=string
-    if /usr/bin/vconftool set -t "$typ" -f "$key" "$val" >/dev/null 2>&1; then
-      echo "vconf restored: $key = $val ($(getv "$key"))"
+[ "$changed" = 1 ] && echo "note: if the running HDC service still uses the old database, unplug the TV from the mains, wait 10 seconds and plug it in"
+if ! have_backup vconf-tc.orig; then
+  echo "T&C vconf UNDO SKIPPED: no backup (vconf-tc.orig missing)"
+elif [ ! -x /usr/bin/vconftool ]; then
+  echo "T&C vconf UNDO SKIPPED: /usr/bin/vconftool not present on this firmware"
+else
+  # without a checksum, each whole line is used; with a wrong checksum, none
+  USABLE=1; VFAIL=0
+  saved_sum vconf-tc.orig >/dev/null && ! valid_backup vconf-tc.orig && USABLE=0
+  for key in $VCONF_TC_KEYS; do
+    cur="$(getv "$key")"
+    if [ "$USABLE" = 0 ] || ! old="$(saved_vconf vconf-tc.orig "$key")"; then
+      echo "NOTE: no usable saved value for $key (now: ${cur:-not set}). Set it by hand, then run this on the TV and run the undo again: mv $BK/vconf-tc.orig $BK/vconf-tc.old"
+      VFAIL=1
+    elif [ -z "$old" ]; then
+      case "$cur" in
+        "$key,"*) echo "vconf restore FAILED: $key had no value before the kit. Run this on the TV, then run the undo again: vconftool unset $key"; VFAIL=1 ;;
+        *) echo "vconf ok: $key has no value, as before the kit" ;;
+      esac
+    elif [ "$cur" = "$key,$old" ]; then
+      echo "vconf ok: $key = ${old#*,} (already the original)"
+    elif set_vconf "$key" "$old"; then
+      echo "vconf restored: $key = ${old#*,}"
       changed=1
     else
-      echo "vconf restore FAILED: $key = $val"
+      echo "vconf restore FAILED: $key = ${old#*,}"
+      VFAIL=1
     fi
-  done < "$BK/vconf-tc.orig"
-else
-  echo "T&C vconf UNDO SKIPPED: no backup ($BK/vconf-tc.orig missing)"
+  done
+  [ "$VFAIL" = 1 ] && { echo "T&C vconf UNDO FAILED: not every value is restored"; FAIL=1; }
 fi
-[ "$changed" = 1 ] && echo "T&C patched values restored (T&C screen may reappear until the kit is applied again)"
-exit 0
+if [ "$changed" = 1 ] && [ "$FAIL" = 0 ]; then
+  echo "T&C patched values restored (T&C screen may reappear until the kit is applied again)"
+elif [ "$changed" = 1 ]; then
+  echo "T&C: some values are restored, but not all; see the FAILED lines above"
+fi
+exit $FAIL

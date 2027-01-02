@@ -1,4 +1,5 @@
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH
+FAIL=0
 if [ -d /opt/usr/apps/FreeMyTVio ]; then
   if [ -x /usr/bin/wrt-installer ]; then
     rm -f /opt/dbspace/.pkgmgr_parser.db-journal
@@ -9,6 +10,7 @@ if [ -d /opt/usr/apps/FreeMyTVio ]; then
       echo "removed leftover FreeMyTVio"
     else
       echo "FreeMyTVio removal FAILED (rc=$rc)"
+      FAIL=1
     fi
   else
     echo "FreeMyTVio present but /usr/bin/wrt-installer missing - left untouched"
@@ -23,3 +25,4 @@ for c in /proc/[0-9]*/comm; do
   p=${c#/proc/}; p=${p%/comm}
   kill -STOP "$p" 2>/dev/null && echo "STOP save_error_log pid $p"
 done
+exit $FAIL

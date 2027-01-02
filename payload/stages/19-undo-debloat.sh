@@ -1,5 +1,6 @@
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH
 w=0
+FAIL=0
 for p in /proc/[0-9]*; do
   c="$(tr '\0' ' ' 2>/dev/null < "$p/cmdline")"
   case "$c" in *"/opt/certfix/debloat-watch.sh"*)
@@ -8,7 +9,12 @@ for p in /proc/[0-9]*; do
   esac
 done
 if [ -f /opt/certfix/debloat-watch.sh ]; then
-  rm -f /opt/certfix/debloat-watch.sh && echo "removed /opt/certfix/debloat-watch.sh"
+  if rm -f /opt/certfix/debloat-watch.sh; then
+    echo "removed /opt/certfix/debloat-watch.sh"
+  else
+    echo "DEBLOAT UNDO FAILED: could not remove /opt/certfix/debloat-watch.sh"
+    FAIL=1
+  fi
 fi
 n=0
 for c in /proc/[0-9]*/comm; do
@@ -18,4 +24,4 @@ for c in /proc/[0-9]*/comm; do
 done
 echo "save_error_log resumed: $n process(es) (the boot hook stops it again after the next boot unless the hook was undone)"
 echo "note: removed bloat apps won't be restored"
-exit 0
+exit $FAIL

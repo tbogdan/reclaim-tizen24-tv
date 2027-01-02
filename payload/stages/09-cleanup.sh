@@ -6,7 +6,7 @@ export PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH
 rm -rf /tmp/kit-payload /tmp/kit-panel /tmp/kit-firstscreen /tmp/kit-app.wgt /tmp/kit-app.sql /tmp/kit-payload.tgz /tmp/kit-params.sh 2>/dev/null
 rm -f /tmp/fsp-DAO.js /tmp/fsp-DIST.js /tmp/fs2.log /tmp/fs_out.log /tmp/tvshot.png /tmp/tvshot.b64 /tmp/boot-fix.new 2>/dev/null
 rm -f /opt/certfix/.DS_Store /opt/certfix/._* /opt/certfix/tizen/.DS_Store /opt/certfix/tizen/._* /opt/certfix/ca/.DS_Store /opt/certfix/ca/._* /opt/certfix/ca/newcerts/.DS_Store /opt/certfix/ca/newcerts/._* /opt/certfix/firstscreen/.DS_Store /opt/certfix/firstscreen/._* 2>/dev/null
-rm -f /tmp/rkit-run.awk 2>/dev/null
+rm -f /tmp/rkit-run.awk /tmp/rkit-vconf /tmp/rkit-ca-check /tmp/rkit-ca-check.old /tmp/rkit-ca-check.add /tmp/rkit-ca-check.old.add /tmp/kit-ca-certificate.crt 2>/dev/null
 # The stages run with umask 0000 and copied files keep the packing computer's uid, so any process
 # could replace the scripts root runs at boot and the backups undo restores. Symlinks are not followed.
 kit=

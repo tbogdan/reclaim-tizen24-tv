@@ -1,13 +1,6 @@
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH
-# md5 checksums from the TESTED firmware (T-HKMFKDEUC-1260.1). Fast path uses these exact files.
-ORIG_APP_MD5=9cf612658bf62f91ad0f33a140cb6b53
-ORIG_DIST_MD5=d536c2ae4f4518d10b07ac398fa18539
-PATCH_APP_MD5=a09dae414c8a2c571da4b4bcaf3be21f
-PATCH_DIST_MD5=827d85e8a0170088f57a1cddf0069672
 SRC=/opt/down/panels/apps/src
 ORIG=/usr/apps/org.volt.apps/src_original
-BK=/opt/backup/tv-root-kit
-md5of() { md5sum "$1" 2>/dev/null | cut -d' ' -f1; }
 
 # General widgetinfo re-enable: clears the WAS "is_need_reset" flag on EVERY row that has it set.
 # Apps preinstalled after a factory reset (e.g. Netflix/YouTube) are filtered out by WAS while
@@ -21,14 +14,14 @@ reenable_widgetinfo() {
     echo "widgetinfo reenable skipped: table/column is_need_reset missing"
     return 0
   fi
-  out="$(sqlite3 "$DB" ".timeout 5000" "UPDATE widgetinfo SET is_need_reset=0 WHERE is_need_reset=1; SELECT changes();" 2>/dev/null)"
-  if [ -n "$out" ]; then
+  if out="$(sqlite3 "$DB" ".timeout 5000" "UPDATE widgetinfo SET is_need_reset=0 WHERE is_need_reset=1; SELECT changes();" 2>/dev/null)" && [ -n "$out" ]; then
+    rm -f /opt/dbspace/.webappservice.db-journal # only now: after a failed write the database can need it
     n="$(printf '%s\n' "$out" | tail -n 1 | tr -d '\r ')"
     echo "widgetinfo reenable done: is_need_reset=0 for ${n:-?} row(s) (general query, all matching apps)"
   else
-    echo "widgetinfo reenable: update failed (DB not compatible/locked)"
+    echo "WIDGETINFO REENABLE FAILED: could not update $DB (not compatible or locked). Run the installer again."
+    return 1
   fi
-  rm -f /opt/dbspace/.webappservice.db-journal 2>/dev/null
 }
 
 # Choose the unpatched source: factory original if present, otherwise current src copy.
@@ -40,7 +33,7 @@ elif [ -f "$SRC/app.js" ] && [ -f "$SRC/distribution.min.js" ]; then
 else
   echo "PANEL PATCH SKIPPED: panel files not found (neither $ORIG nor $SRC has app.js/distribution.min.js)"
   reenable_widgetinfo
-  exit 0
+  exit $?
 fi
 cur_app="$(md5of "$SRC_APP")"; cur_dist="$(md5of "$SRC_DIST")"
 pay_app="$(md5of /tmp/kit-payload/panel/app.js)"; pay_dist="$(md5of /tmp/kit-payload/panel/distribution.min.js)"
@@ -54,7 +47,7 @@ if [ "$cur_app" = "$ORIG_APP_MD5" ] && [ "$cur_dist" = "$ORIG_DIST_MD5" ]; then
   else
     echo "PANEL PATCH SKIPPED: payload files are corrupted (md5 mismatch)"
     reenable_widgetinfo
-    exit 0
+    exit $?
   fi
 else
   # Another firmware: try the same targeted, line-based patches on its own files only.
@@ -153,13 +146,13 @@ AWKEOF
     rm -rf "$TMPD"
     echo "PANEL PATCH SKIPPED: no known panel patterns matched (app md5=$cur_app dist md5=$cur_dist; isDeepLink=$dm_app myapps=$dm_dist)"
     reenable_widgetinfo
-    exit 0
+    exit $?
   fi
   if [ ! -s "$TMPD/app.js" ] || [ ! -s "$TMPD/distribution.min.js" ]; then
     rm -rf "$TMPD"
     echo "PANEL PATCH SKIPPED: generic patch produced an empty file"
     reenable_widgetinfo
-    exit 0
+    exit $?
   fi
   PATCH_KIND=generic
   NEW_APP="$TMPD/app.js"
@@ -167,22 +160,69 @@ AWKEOF
   echo "panel: generic targeted patch matched (app startView=$a_start loadGate=$a_load deepLink=$a_deep; dist popup=$d_fail sync=$d_sync headerFail=$d_hdr menuRedirect=$d_menu focus=$d_focus)"
 fi
 
+# Keep the original panel files for undo. A valid backup is replaced only by an unpatched file from the
+# panel folder: that file is newer than the backup.
+save_panel() { # $1 file, $2 backup name
+  mode=
+  case "$1" in "$SRC"/*) panel_patched "$1" || mode=replace ;; esac
+  save_backup "$1" "$2" $mode && return 0
+  valid_backup "$2" && cut_live "$1" "$2" && echo "$1 is not complete, but its backup is good: run the undo with step 7 (Apps panel), then install again."
+  return 1
+}
+if ! save_panel "$SRC_APP" panel-app.js.orig || ! save_panel "$SRC_DIST" panel-distribution.min.js.orig; then
+  echo "APPS PANEL PATCH FAILED: could not save a valid backup of the original panel files; left unchanged"
+  exit 1
+fi
 # Ensure SRC is a real directory with a copy of ORIG (the original may be a symlink target).
-if [ -L "$SRC" ]; then rm -f "$SRC"; cp -a "$ORIG" "$SRC"; fi
-if [ ! -d "$SRC" ]; then mkdir -p "$(dirname "$SRC")"; cp -a "$ORIG" "$SRC" 2>/dev/null || mkdir -p "$SRC"; fi
-mkdir -p "$BK"
-# Keep the original panel files for undo (only if not already saved).
-if [ ! -f "$BK/panel-app.js.orig" ]; then
-  cp "$SRC_APP" "$BK/panel-app.js.orig" 2>/dev/null && md5of "$SRC_APP" > "$BK/panel-app.js.orig.md5" 2>/dev/null || true
+FROM="$ORIG"; [ -d "$ORIG" ] || FROM="$SRC/."
+if [ -L "$SRC" ] || [ ! -d "$SRC" ]; then
+  mkdir -p "$(dirname "$SRC")"
+  rm -rf "$SRC.kitnew"
+  if ! cp -a "$FROM" "$SRC.kitnew" || ! sync || ! rm -f "$SRC"; then
+    rm -rf "$SRC.kitnew"
+    echo "APPS PANEL PATCH FAILED: could not prepare $SRC"
+    exit 1
+  fi
+  if ! mv "$SRC.kitnew" "$SRC"; then
+    echo "APPS PANEL PATCH FAILED: could not put the new folder in place. Run this on the TV, then install again: mv $SRC.kitnew $SRC"
+    exit 1
+  fi
 fi
-if [ ! -f "$BK/panel-distribution.min.js.orig" ]; then
-  cp "$SRC_DIST" "$BK/panel-distribution.min.js.orig" 2>/dev/null && md5of "$SRC_DIST" > "$BK/panel-distribution.min.js.orig.md5" 2>/dev/null || true
+write_panel() { # $1 new app.js, $2 new distribution.min.js; when this fails, both old files stay
+  A="$SRC/app.js"; D="$SRC/distribution.min.js"
+  rm -f "$A.kitorig"
+  if cp "$1" "$A.kitnew" && [ "$(md5of "$A.kitnew")" = "$(md5of "$1")" ] &&
+     cp "$2" "$D.kitnew" && [ "$(md5of "$D.kitnew")" = "$(md5of "$2")" ] &&
+     { [ ! -e "$A" ] || ln "$A" "$A.kitorig"; }; then
+    chmod 755 "$A.kitnew"; chmod 644 "$D.kitnew"
+    chown root:root "$A.kitnew" "$D.kitnew"
+    chsmack -a _ "$A.kitnew" "$D.kitnew" 2>/dev/null
+    sync
+    if mv -f "$A.kitnew" "$A"; then
+      if mv -f "$D.kitnew" "$D"; then rm -f "$A.kitorig"; sync; return 0; fi
+      if [ ! -e "$A.kitorig" ]; then
+        rm -f "$A"
+      elif ! mv -f "$A.kitorig" "$A"; then
+        rm -f "$D.kitnew"
+        echo "APPS PANEL PATCH FAILED: could not write $D or put the old app.js back. Run this on the TV: mv -f $A.kitorig $A"
+        return 1
+      fi
+    fi
+  fi
+  rm -f "$A.kitnew" "$D.kitnew" "$A.kitorig"
+  echo "APPS PANEL PATCH FAILED: could not write $SRC; left unchanged"
+  return 1
+}
+if ! keep_copy "$SRC/app.js" panel-app.js.orig "$NEW_APP" || ! keep_copy "$SRC/distribution.min.js" panel-distribution.min.js.orig "$NEW_DIST"; then
+  echo "APPS PANEL PATCH FAILED: could not save a copy of the current panel files; left unchanged"
+  exit 1
 fi
-cp "$NEW_APP" "$SRC/app.js"
-cp "$NEW_DIST" "$SRC/distribution.min.js"
-chmod 755 "$SRC/app.js"; chmod 644 "$SRC/distribution.min.js"
-chown root:root "$SRC/app.js" "$SRC/distribution.min.js"
-chsmack -a _ "$SRC/app.js" "$SRC/distribution.min.js"
+write_panel "$NEW_APP" "$NEW_DIST" || exit 1
+if ! same_file "$NEW_APP" "$SRC/app.js" || ! same_file "$NEW_DIST" "$SRC/distribution.min.js"; then
+  echo "APPS PANEL PATCH FAILED: the files in $SRC are not the new ones"
+  exit 1
+fi
 echo "panel patched ($PATCH_KIND): isDeepLink=$(grep -c isDeepLink "$SRC/app.js") myappsRef=$(grep -c myapps "$SRC/distribution.min.js")"
-reenable_widgetinfo
+reenable_widgetinfo; rc=$?
 if [ "$PATCH_KIND" = "generic" ]; then rm -rf /tmp/kit-panel; fi
+exit $rc

@@ -9,7 +9,42 @@ KIT="$(cd "$(dirname "$0")" && pwd)"
 PAYLOAD="$KIT/payload"
 TMP="${TMPDIR:-/tmp}/reclaim-tizen24-tv.$$"
 mkdir -p "$TMP"
-trap 'rm -rf "$TMP"' EXIT
+# Time limits in seconds for sdb calls, so a hung call cannot block the script forever.
+T_SHORT="${RKIT_T_SHORT:-30}"; T_PUSH="${RKIT_T_PUSH:-300}"; T_STAGE="${RKIT_T_STAGE:-900}"
+exec 3>&2
+
+limit() { # $1 seconds, rest: command (uses timeout, else perl, else no limit)
+  local s="$1"; shift
+  if command -v timeout >/dev/null 2>&1; then
+    if timeout --foreground 5 true 2>/dev/null; then timeout --foreground -k 5 "$s" "$@"; else timeout "$s" "$@"; fi
+  elif command -v perl >/dev/null 2>&1; then perl -e 'alarm shift; exec @ARGV' "$s" "$@"
+  else "$@"; fi
+}
+
+sdbt() { # $1 seconds, $2 step name, rest: sdb arguments
+  local s="$1" what="$2" rc=0
+  shift 2
+  limit "$s" "$SDB" "$@" < /dev/null 3>&- || rc=$?
+  case "$rc" in 124|137|142|143) printf '  ! timed out after %s s: %s\n' "$s" "$what" >&3; return 124 ;; esac
+  return "$rc"
+}
+
+# Names of the steps that failed; listed at the end.
+FAILED=""
+failed() { FAILED="$FAILED    - $1"$'\n'; }
+
+# Stop the relay only when this script started it; a relay the user started stays.
+RELAY_PID=""
+cleanup() {
+  local rc=$?
+  if [ -n "$RELAY_PID" ] && kill -0 "$RELAY_PID" 2>/dev/null; then
+    sdbt "$T_SHORT" "sdb disconnect" disconnect 127.0.0.1:26199 >/dev/null 2>&1
+    kill "$RELAY_PID" 2>/dev/null
+  fi
+  rm -rf "$TMP"
+  exit "$rc"
+}
+trap cleanup EXIT
 
 C_R=$'\033[1;31m'; C_G=$'\033[1;32m'; C_Y=$'\033[1;33m'; C_B=$'\033[1;36m'; C_0=$'\033[0m'
 say() { printf '\n%s== %s%s\n' "$C_B" "$*" "$C_0"; }
@@ -145,13 +180,15 @@ AWK
 }
 
 push_tv() { # $1 local $2 remote
-  "$SDB" -s "$SERIAL" push "$1" "$2" < /dev/null >/dev/null 2>&1 || { wr "sdb push failed: $1 -> $2"; return 1; }
+  sdbt "$T_PUSH" "push $2" -s "$SERIAL" push "$1" "$2" >/dev/null 2>&1 || { wr "sdb push failed: $1 -> $2"; return 1; }
 }
 
 rk_run() { # $1 = local stage script; prints RKIT_BEGIN..RKIT_RC; returns TV exit code
-  push_tv "$1" /tmp/rkit-stage.sh || return 1
-  local out rc
-  out="$("$SDB" -s "$SERIAL" shell '0;vd_appinstall a a;awk${IFS}-f${IFS}/tmp/rkit-run.awk' < /dev/null 2>&1 | tr -d '\r')"
+  local out rc name="${1##*/}"
+  # every stage gets the shared backup functions in front; the file keeps the stage's own name
+  mkdir -p "$TMP/joined" && cat "$PAYLOAD/stages/backup-common.sh" "$1" > "$TMP/joined/$name" || { wr "could not prepare stage $name"; return 1; }
+  push_tv "$TMP/joined/$name" /tmp/rkit-stage.sh || return 1
+  out="$(sdbt "$T_STAGE" "stage $name (it may still be running on the TV)" -s "$SERIAL" shell '0;vd_appinstall a a;awk${IFS}-f${IFS}/tmp/rkit-run.awk' 2>&1 | tr -d '\r')"
   printf '%s\n' "$out" | sed -n '/^RKIT_BEGIN$/,/^RKIT_RC=/p'
   rc="$(printf '%s\n' "$out" | sed -n 's/^RKIT_RC=//p' | tail -n 1)"
   [ -n "$rc" ] || return 1
@@ -161,23 +198,23 @@ rk_run() { # $1 = local stage script; prints RKIT_BEGIN..RKIT_RC; returns TV exi
 run_stage() { # $1 stage file, $2 description
   local rc
   rk_run "$1"; rc=$?
-  if [ "$rc" -ne 0 ]; then wr "stage '${2:-}' returned rc=$rc"; fi
+  if [ "$rc" -ne 0 ]; then wr "stage '${2:-}' returned rc=$rc"; failed "${2:-$1}"; fi
   return "$rc"
 }
 
 relay_probe() { # true only when a real push over 127.0.0.1:26199 succeeds (detects stale sdb entries)
   printf 'ping\n' > "$TMP/relay-probe.txt"
-  "$SDB" -s 127.0.0.1:26199 push "$TMP/relay-probe.txt" /tmp/rkit-probe.txt < /dev/null >/dev/null 2>&1
+  sdbt "$T_SHORT" "sdb relay probe" -s 127.0.0.1:26199 push "$TMP/relay-probe.txt" /tmp/rkit-probe.txt >/dev/null 2>&1
 }
 try_relay() {
-  "$SDB" devices < /dev/null 2>/dev/null | grep -qE '^127\.0\.0\.1:26199[[:space:]]+device' && relay_probe && return 0
-  "$SDB" disconnect 127.0.0.1:26199 < /dev/null >/dev/null 2>&1 || true
-  "$SDB" connect 127.0.0.1:26199 < /dev/null >/dev/null 2>&1 || true
+  sdbt "$T_SHORT" "sdb devices" devices 2>/dev/null | grep -qE '^127\.0\.0\.1:26199[[:space:]]+device' && relay_probe && return 0
+  sdbt "$T_SHORT" "sdb disconnect" disconnect 127.0.0.1:26199 >/dev/null 2>&1 || true
+  sdbt "$T_SHORT" "sdb connect" connect 127.0.0.1:26199 >/dev/null 2>&1 || true
   sleep 1
-  "$SDB" devices < /dev/null 2>/dev/null | grep -qE '^127\.0\.0\.1:26199[[:space:]]+device' && relay_probe && return 0
+  sdbt "$T_SHORT" "sdb devices" devices 2>/dev/null | grep -qE '^127\.0\.0\.1:26199[[:space:]]+device' && relay_probe && return 0
   sleep 2
-  "$SDB" connect 127.0.0.1:26199 < /dev/null >/dev/null 2>&1 || true
-  "$SDB" devices < /dev/null 2>/dev/null | grep -qE '^127\.0\.0\.1:26199[[:space:]]+device' && relay_probe
+  sdbt "$T_SHORT" "sdb connect" connect 127.0.0.1:26199 >/dev/null 2>&1 || true
+  sdbt "$T_SHORT" "sdb devices" devices 2>/dev/null | grep -qE '^127\.0\.0\.1:26199[[:space:]]+device' && relay_probe
 }
 
 # ---------- optional apps: pinned upstream releases (no binaries stored in this repo) ----------
@@ -186,20 +223,44 @@ APP_STREMIOK_NAME="StremioK (Stremio client)"
 APP_STREMIOK_URL="https://github.com/Apps2Samsung/tizen-community-packages/releases/download/community-1341/StremioK.wgt"
 APP_STREMIOK_SHA="0c65585d4f33c24c2ab3d86f070b62373aad2cd0642b13430a52767653c618d2"
 APP_STREMIOK_SQL="ws_StremioK01.sql"; APP_STREMIOK_STAGE="10-app-StremioK01.sh"
+APP_STREMIOK_VER="2.5.1"
 APP_MEDIA_NAME="Tizen 2.4 Media Player (local/USB player)"
 # Tizen 2.4 Media Player: numbereleven-a/Tizen2.4-Media-Player v1.0 @ 7a3ae64cb15b7ca12f9136cfa78637fa2680eca9 (bundle community-1314)
 APP_MEDIA_URL="https://github.com/Apps2Samsung/tizen-community-packages/releases/download/community-1314/Tizen24MediaPlayer.wgt"
 APP_MEDIA_SHA="38998474261ed63ef1aee7176fca261c25487bab1afdea2914bb0ec3edceee4b"
 APP_MEDIA_SQL="ws_Tzn24MedPl.sql"; APP_MEDIA_STAGE="11-app-Tzn24MedPl.sh"
+APP_MEDIA_VER="1.0"
 APP_INET_NAME="inet-speed (internet speed / DNS test)"
 # inet-speed: numbereleven-a/inet-speed-old-tizen v1.2.0 @ dffa6499ee823f3e30fc2c6ee5b5d1551e964b25 (bundle community-1266)
 APP_INET_URL="https://github.com/Apps2Samsung/tizen-community-packages/releases/download/community-1266/inet-speed-old-tizen.wgt"
 APP_INET_SHA="4a39687fcf57f417e3e259d41f5975b09e16102346f26ef173015a2c16d1e463"
 APP_INET_SQL="ws_InetSpd001.sql"; APP_INET_STAGE="12-app-InetSpd001.sh"
+APP_INET_VER="1.2.0"
 
-install_app() { # $1 label, $2 url, $3 sha256, $4 sql, $5 stage
-  local label="$1" url="$2" sha="$3" sql="$4" stg="$5" dl got
+check_installed() { # $1 label, $2 stage, $3 pinned version. Returns 0 install, 2 skip, 1 failed
+  local out ver
+  cat "$PAYLOAD/stages/$2" "$PAYLOAD/stages/app-version.sh" > "$TMP/app-ver.sh" || return 1
+  out="$(rk_run "$TMP/app-ver.sh")" || return 1
+  ver="$(printf '%s\n' "$out" | sed -n 's/^KIT_APPVER=//p' | tail -n 1)"
+  case "$ver" in
+    absent|"$3") return 0 ;;
+    "") return 1 ;;
+    unknown) wr "$1 is already on the TV, but its version could not be read. This kit installs version $3." ;;
+    *) wr "$1 version $ver is on the TV. This kit installs version $3." ;;
+  esac
+  ask "Replace the installed app?" && return 0
+  return 2
+}
+
+install_app() { # $1 label, $2 url, $3 sha256, $4 sql, $5 stage, $6 version
+  local label="$1" url="$2" sha="$3" sql="$4" stg="$5" ver="$6" dl got rc=0
   say "App: $label"
+  check_installed "$label" "$stg" "$ver" || rc=$?
+  case "$rc" in
+    0) ;;
+    2) wr "$label skipped: the installed app is left as it is"; return 0 ;;
+    *) wr "could not read the installed version of $label - not installed"; return 1 ;;
+  esac
   dl="$TMP/app.wgt"
   rm -f "$dl"
   wr "Downloading the upstream package (pinned release URL)..."
@@ -214,7 +275,7 @@ install_app() { # $1 label, $2 url, $3 sha256, $4 sql, $5 stage
   push_tv "$PAYLOAD/sql/$sql" /tmp/kit-app.sql || return 1
   # one self-contained stage script on the TV: PKG/APPID line + shared install body
   cat "$PAYLOAD/stages/$stg" "$PAYLOAD/stages/app-install-common.sh" > "$TMP/app-stage.sh" || return 1
-  rk_run "$TMP/app-stage.sh" || true
+  rk_run "$TMP/app-stage.sh"
 }
 
 # ================= MAIN =================
@@ -264,14 +325,14 @@ if [ "$DEVMODE" != "1" ]; then
        - the TV then sets developerIP 192.168.250.<N or 6> and starts sdbd; give this computer
          that address (e.g. 192.168.250.6), add the router static route for 192.168.250.0/24,
          and run this script again
-    B) Standard: Apps -> press 1-2-3-4-5 -> Developer Mode ON -> Host PC IP = this computer -> reboot
+    B) Standard: Apps -> press 1-2-3-4-5 -> Developer Mode ON -> Host PC IP = this computer -> unplug the TV from the mains and plug it in again
 EOT
   die "developerMode != 1"
 fi
 ok "developerMode=1"
 
 say "2. Connecting sdb"
-if "$SDB" connect "$TV_IP:26101" < /dev/null 2>&1 | grep -qE "connected to|already connected"; then
+if sdbt "$T_SHORT" "sdb connect" connect "$TV_IP:26101" 2>&1 | grep -qE "connected to|already connected"; then
   SERIAL="$TV_IP:26101"
 fi
 HAS_DEV_IP=0
@@ -293,8 +354,9 @@ if [ -z "$SERIAL" ]; then
   fi
   if local_ips | grep -qx "$DEV_IP"; then
     HAS_DEV_IP=1
-    if ! "$SDB" devices < /dev/null 2>/dev/null | grep -q "127.0.0.1:26199"; then
-      nohup python3 "$KIT/tools/relay.py" 26199 "$TV_IP" 26101 "$DEV_IP" >"$TMP/relay.log" 2>&1 &
+    if ! sdbt "$T_SHORT" "sdb devices" devices 2>/dev/null | grep -q "127.0.0.1:26199"; then
+      nohup python3 "$KIT/tools/relay.py" 26199 "$TV_IP" 26101 "$DEV_IP" >"$TMP/relay.log" 2>&1 3>&- &
+      RELAY_PID=$!
       sleep 1
     fi
     if try_relay; then SERIAL="127.0.0.1:26199"; fi
@@ -311,7 +373,7 @@ if [ -z "$SERIAL" ]; then
     wr "and add a static route on the router: 192.168.250.0/24 (or $DEV_IP/32) -> $PC_IP (this computer)."
     wr "(Or use the standard Developer Mode path: Host PC IP = $PC_IP, no alias/route needed.)"
   fi
-  die "Cannot connect via sdb. Set Developer Mode -> Host PC IP = $PC_IP (or any local IP: $(local_ips | tr '\n' ' ')), restart the TV, or check port 26101."
+  die "Cannot connect via sdb. Set Developer Mode -> Host PC IP = $PC_IP (or any local IP: $(local_ips | tr '\n' ' ')), unplug the TV from the mains and plug it in again, or check port 26101."
 fi
 ok "sdb serial: $SERIAL"
 
@@ -373,7 +435,7 @@ if [ "$NEED_PAYLOAD" = 1 ]; then
   [ "$OS" = "Darwin" ] && TAR_OPTS+=(--no-xattrs)
   COPYFILE_DISABLE=1 tar "${TAR_OPTS[@]}" -czf "$TMP/payload.tgz" -C "$PAYLOAD" . || die "tar payload failed"
   push_tv "$TMP/payload.tgz" /tmp/kit-payload.tgz || die "push payload failed"
-  run_stage "$PAYLOAD/stages/01-extract.sh" "payload extract"
+  run_stage "$PAYLOAD/stages/01-extract.sh" "payload extract" || die "payload extract failed on the TV; nothing was patched"
   printf 'COUNTRY=%s\nMODEL=%s\n' "$COUNTRY" "$MODEL" > "$TMP/kit-params.sh"
   push_tv "$TMP/kit-params.sh" /tmp/kit-params.sh || die "push params failed"
 fi
@@ -384,28 +446,33 @@ if [ "$DO_TRUST" = 1 ]; then say "9. Certificate trust store + CA update (OS + b
 if [ "$DO_FS" = 1 ]; then say "10. Startup popup suppression"; run_stage "$PAYLOAD/stages/05-firstscreen.sh" "firstscreen popups"; fi
 if [ "$DO_BOOT" = 1 ]; then say "11. Boot hook (persist after reboot)"; run_stage "$PAYLOAD/stages/06-boothook.sh" "boot hook"; fi
 
-if [ "$DO_STREMIOK" = 1 ]; then install_app "$APP_STREMIOK_NAME" "$APP_STREMIOK_URL" "$APP_STREMIOK_SHA" "$APP_STREMIOK_SQL" "$APP_STREMIOK_STAGE"; fi
-if [ "$DO_MEDIA" = 1 ]; then install_app "$APP_MEDIA_NAME" "$APP_MEDIA_URL" "$APP_MEDIA_SHA" "$APP_MEDIA_SQL" "$APP_MEDIA_STAGE"; fi
-if [ "$DO_INET" = 1 ]; then install_app "$APP_INET_NAME" "$APP_INET_URL" "$APP_INET_SHA" "$APP_INET_SQL" "$APP_INET_STAGE"; fi
+if [ "$DO_STREMIOK" = 1 ]; then install_app "$APP_STREMIOK_NAME" "$APP_STREMIOK_URL" "$APP_STREMIOK_SHA" "$APP_STREMIOK_SQL" "$APP_STREMIOK_STAGE" "$APP_STREMIOK_VER" || failed "app: $APP_STREMIOK_NAME"; fi
+if [ "$DO_MEDIA" = 1 ]; then install_app "$APP_MEDIA_NAME" "$APP_MEDIA_URL" "$APP_MEDIA_SHA" "$APP_MEDIA_SQL" "$APP_MEDIA_STAGE" "$APP_MEDIA_VER" || failed "app: $APP_MEDIA_NAME"; fi
+if [ "$DO_INET" = 1 ]; then install_app "$APP_INET_NAME" "$APP_INET_URL" "$APP_INET_SHA" "$APP_INET_SQL" "$APP_INET_STAGE" "$APP_INET_VER" || failed "app: $APP_INET_NAME"; fi
 
 if [ "$DO_DEBL" = 1 ]; then say "12. Debloat & speedup"; run_stage "$PAYLOAD/stages/07-debloat.sh" "debloat"; fi
 if [ "$DO_EXTDEBL" = 1 ]; then say "12b. Extended debloat watcher"; run_stage "$PAYLOAD/stages/07b-debloat-extended.sh" "extended debloat"; fi
 
 say "Final verification (read-only)"
-rk_run "$PAYLOAD/stages/08-verify.sh" || true
+rk_run "$PAYLOAD/stages/08-verify.sh" || failed "verification"
 
 say "Cleanup (TV temp files)"
-rk_run "$PAYLOAD/stages/09-cleanup.sh" || true
+rk_run "$PAYLOAD/stages/09-cleanup.sh" || failed "cleanup (TV temp files)"
 
-say "Done."
+if [ -z "$FAILED" ]; then say "Done."; else say "Finished with errors."; fi
 cat <<'EOT'
   - The TV can stay with Developer Mode ON (needed for sdb/root).
   - On every boot (if the boot hook was installed), boot-fix.sh (via /opt/etc/parseinfo.sh)
     re-applies the mounts, deletes the journals, stops save_error_log and starts the debloat
     watcher if installed.
-  - To turn the TV off/on, send the remote power key (KEY_POWER) via the TV API (port 8001); in
-    standby the TV wakes on Wake-on-LAN. `systemctl reboot` can leave the screen black.
+  - To restart the TV (the boot hook runs again), unplug it from the mains, wait 10 seconds and plug
+    it in. The remote power key (KEY_POWER) only switches standby on and off. `systemctl reboot`
+    turns the TV off and it does not start again by itself.
   - Backup/restore of modified files: /opt/backup/tv-root-kit/ (on the TV). Details: README.md
   - To undo: run ./undo.sh (macOS/Linux) or undo.bat (Windows).
 EOT
+if [ -n "$FAILED" ]; then
+  printf '\n%sThese steps failed:%s\n%s' "$C_R" "$C_0" "$FAILED"
+  exit 1
+fi
 exit 0

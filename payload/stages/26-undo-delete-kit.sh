@@ -1,16 +1,41 @@
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH
-PI_NEW_MD5=43c7c8242cfe63bc817841938fc3270f
-md5of() { md5sum "$1" 2>/dev/null | cut -d' ' -f1; }
-is_mounted() { awk -v t="$1" '$2==t{f=1} END{exit !f}' /proc/mounts; }
-if [ "$(md5of /opt/etc/parseinfo.sh)" = "$PI_NEW_MD5" ]; then
-  echo "KIT DELETE SKIPPED: the boot hook is still installed in /opt/etc/parseinfo.sh; undo the boot hook first (kept /opt/certfix and /opt/backup/tv-root-kit)"
+DELETE="rm -rf /opt/certfix /opt/backup/tv-root-kit"
+keep() { # $1 reason
+  echo "KIT DELETE SKIPPED: $1 (kept /opt/certfix and /opt/backup/tv-root-kit). To delete them anyway, run this on the TV: $DELETE"
   exit 0
-fi
-for t in /usr/share/cert-svc/certs/code-signing/tizen /usr/share/wrt-engine/fingerprint_list.xml /usr/share/cert/ca.pem /usr/apps/org.volt.firstscreen/bin/src_original/models/DAO.js /usr/apps/org.volt.firstscreen/bin/src_original/distribution.min.js; do
-  if is_mounted "$t"; then
-    echo "KIT DELETE SKIPPED: $t is still mounted; undo trust/firstscreen first"
-    exit 0
-  fi
+}
+hook_in_use && keep "the boot hook is still installed in $PI_LIVE, or its original is not back; undo the boot hook first"
+for t in "$TIZEN_REAL" "$FPL_REAL" "$PEM_REAL" "$DAO" "$DIST"; do
+  is_mounted "$t" && keep "$t is still mounted; undo trust/firstscreen first"
 done
-rm -rf /opt/certfix /opt/backup/tv-root-kit
+# a backup is deleted only when a comparison shows that the live file does not need it
+need() { # $1 backup name, $2 what to undo first
+  f="$(live_of "$1")"
+  redundant "$1" "$f" || keep "$f is missing, not complete, changed by the kit or not the saved original $1; undo $2 first"
+}
+need parseinfo.sh.orig "the boot hook"
+need firstscreen-DAO.js.orig "firstscreen"
+need firstscreen-distribution.min.js.orig "firstscreen"
+need panel-app.js.orig "the Apps panel"
+need panel-distribution.min.js.orig "the Apps panel"
+need ca-certificate.crt.orig "the trust store"
+need ca-certificate.crt.before-kit "the trust store"
+need hdc-data.db.orig "the T&C"
+need webappservice.db.orig "the webappservice database"
+if [ -x /usr/bin/vconftool ]; then
+  for k in $VCONF_TC_KEYS; do
+    old="$(saved_vconf vconf-tc.orig "$k")" && [ -n "$old" ] && [ "$(getv "$k")" != "$k,$old" ] && keep "$k is not the saved value; undo the T&C first"
+  done
+  old="$(saved_vconf vconf-autoupdate.orig "$AU_KEY")" && [ "$(getv "$AU_KEY")" != "$AU_KEY,$old" ] && keep "$AU_KEY is not the saved value; undo the boot hook first"
+fi
+LEFT="$(certfix_left; backup_left)"
+if [ -n "$LEFT" ]; then
+  echo "No live file holds the content of these files. To delete one of them, run its command on the TV:"
+  printf '%s\n' "$LEFT" | sed "s/.*/  rm -rf '&'/"
+  keep "the kit folders hold files that can be the only copy"
+fi
+if ! $DELETE; then
+  echo "KIT DELETE FAILED: could not delete everything in /opt/certfix and /opt/backup/tv-root-kit"
+  exit 1
+fi
 echo "removed /opt/certfix and /opt/backup/tv-root-kit (kit leftovers)"

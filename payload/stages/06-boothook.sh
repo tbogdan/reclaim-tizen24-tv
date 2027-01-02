@@ -1,12 +1,5 @@
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH
-PI_ORIG_MD5=7c5a33dba5bed1513c92f625037bb8ac
-PI_ORIG_ALT_MD5=7f8f4ae00c95e6e73d2e4c5fda72453f
-PI_NEW_MD5=43c7c8242cfe63bc817841938fc3270f
 P=/tmp/kit-payload
-BK=/opt/backup/tv-root-kit
-md5of() { md5sum "$1" 2>/dev/null | cut -d' ' -f1; }
-is_orig_md5() { [ "$1" = "$PI_ORIG_MD5" ] || [ "$1" = "$PI_ORIG_ALT_MD5" ]; }
-
 cur_pi="$(md5of /opt/etc/parseinfo.sh)"
 pay_pi="$(md5of $P/parseinfo.sh)"
 
@@ -22,7 +15,7 @@ fi
 GENERIC=0
 if [ "$cur_pi" != "$PI_NEW_MD5" ]; then
   if [ ! -f /opt/etc/parseinfo.sh ] || [ ! -s /opt/etc/parseinfo.sh ]; then
-    echo "BOOT HOOK SKIPPED: /opt/etc/parseinfo.sh missing/empty"
+    echo "BOOT HOOK SKIPPED: /opt/etc/parseinfo.sh is missing or empty. Run the undo with the boot hook step to restore it from its backup, then install again."
     exit 0
   fi
   first="$(head -1 /opt/etc/parseinfo.sh 2>/dev/null || true)"
@@ -34,51 +27,52 @@ if [ "$cur_pi" != "$PI_NEW_MD5" ]; then
     echo "BOOT HOOK SKIPPED: /opt/etc/parseinfo.sh already looks like an awk boot-hook wrapper (not ours); left untouched"
     exit 0
   fi
-  if ! is_orig_md5 "$cur_pi"; then
+  if ! known_parseinfo /opt/etc/parseinfo.sh; then
     GENERIC=1
+    if { saved="$(orig_parseinfo)" && ! same_file "$saved" /opt/etc/parseinfo.sh; } || saved="$(longer_parseinfo)"; then
+      echo "BOOT HOOK FAILED: /opt/etc/parseinfo.sh differs from the original that the kit saved ($saved); left unchanged. Do one of these on the TV, then install again."
+      old="$(free_old "$(free_old "$saved")")" # the mv lines below use the first free name
+      echo "  to use the saved original: [ ! -e $old ] && cp /opt/etc/parseinfo.sh $old && sync && cp $saved /opt/etc/parseinfo.sh"
+      echo "    (the current file is kept as $old)"
+      echo "  to keep the current file, run each of these:"
+      if [ -e "$PI_COPY" ]; then
+        echo "    mv $PI_COPY $(free_old "$PI_COPY")"
+      fi
+      if have_backup parseinfo.sh.orig; then
+        echo "    mv /opt/backup/tv-root-kit/parseinfo.sh.orig $(free_old /opt/backup/tv-root-kit/parseinfo.sh.orig)"
+      fi
+      exit 1
+    fi
     echo "boot hook: wrapping this firmware's /opt/etc/parseinfo.sh (md5 $cur_pi; original kept in /opt/certfix/parseinfo-orig.sh)"
   fi
 fi
 
-mkdir -p /opt/certfix "$BK"
-cp "$P/certfix/boot-fix.sh" /opt/certfix/boot-fix.sh
-chown root:root /opt/certfix/boot-fix.sh 2>/dev/null
-chmod 755 /opt/certfix/boot-fix.sh 2>/dev/null
-chsmack -a _ /opt/certfix/boot-fix.sh 2>/dev/null
+mkdir -p /opt/certfix
+put_file "$P/certfix/boot-fix.sh" /opt/certfix/boot-fix.sh 755 || { echo "BOOT HOOK FAILED: could not copy boot-fix.sh to /opt/certfix; parseinfo.sh left unchanged"; exit 1; }
 
 if [ "$cur_pi" != "$PI_NEW_MD5" ]; then
-  if [ "$GENERIC" = "1" ]; then
-    cp /opt/etc/parseinfo.sh /opt/certfix/parseinfo-orig.sh || { echo "BOOT HOOK SKIPPED: could not save /opt/certfix/parseinfo-orig.sh"; exit 0; }
-    cp /opt/etc/parseinfo.sh "$BK/parseinfo.sh.orig" 2>/dev/null
-    printf '%s\n' "$cur_pi" > "$BK/parseinfo.sh.orig.md5"
-  elif [ -f "$P/certfix/parseinfo-orig.sh" ]; then
-    cp "$P/certfix/parseinfo-orig.sh" /opt/certfix/parseinfo-orig.sh || { echo "BOOT HOOK SKIPPED: could not copy payload parseinfo-orig.sh"; exit 0; }
-    if ! is_orig_md5 "$(md5of "$BK/parseinfo.sh.orig")"; then
-      cp "$P/certfix/parseinfo-orig.sh" "$BK/parseinfo.sh.orig" 2>/dev/null
-    fi
-  else
-    echo "BOOT HOOK SKIPPED: payload parseinfo-orig.sh missing"
-    exit 0
-  fi
-  if [ ! -f /opt/certfix/parseinfo-orig.sh ] || [ ! -s /opt/certfix/parseinfo-orig.sh ]; then
-    echo "BOOT HOOK SKIPPED: /opt/certfix/parseinfo-orig.sh missing/empty; original parseinfo.sh left unchanged"
-    exit 0
-  fi
-  chown root:root /opt/certfix/parseinfo-orig.sh 2>/dev/null
-  chmod 755 /opt/certfix/parseinfo-orig.sh 2>/dev/null
-  chsmack -a _ /opt/certfix/parseinfo-orig.sh 2>/dev/null
-  cp "$P/parseinfo.sh" /opt/etc/parseinfo.sh
-  chmod 755 /opt/etc/parseinfo.sh; chown root:root /opt/etc/parseinfo.sh; chsmack -a _ /opt/etc/parseinfo.sh 2>/dev/null
+  keep=replace
+  [ "$GENERIC" = 1 ] && keep=""
+  keep_copy "$PI_COPY" parseinfo.sh.orig /opt/etc/parseinfo.sh &&
+    put_file /opt/etc/parseinfo.sh "$PI_COPY" 755 || { echo "BOOT HOOK FAILED: could not save $PI_COPY; parseinfo.sh left unchanged"; exit 1; }
+  save_backup /opt/etc/parseinfo.sh parseinfo.sh.orig $keep || { echo "BOOT HOOK FAILED: could not back up parseinfo.sh; left unchanged"; exit 1; }
+  put_file "$P/parseinfo.sh" /opt/etc/parseinfo.sh 755 || { echo "BOOT HOOK FAILED: could not write /opt/etc/parseinfo.sh; left unchanged"; exit 1; }
   echo "parseinfo.sh replaced by awk wrapper (original backed up in /opt/backup/tv-root-kit/parseinfo.sh.orig and /opt/certfix/parseinfo-orig.sh)"
   /bin/systemctl start AT-HUB.service >/dev/null 2>&1
   sleep 1
   echo "boot-fix log tail:"; tail -3 /opt/certfix/boot-fix.log 2>/dev/null
 else
-  if [ ! -f /opt/certfix/parseinfo-orig.sh ] || [ ! -s /opt/certfix/parseinfo-orig.sh ]; then
-    echo "NOTE: parseinfo.sh is already the kit wrapper but /opt/certfix/parseinfo-orig.sh is missing; undo will need /opt/backup/tv-root-kit/parseinfo.sh.orig"
+  # the boot runs this copy
+  if ! saved="$(orig_parseinfo)"; then
+    echo "NOTE: parseinfo.sh is already the kit wrapper, but no valid copy of the original exists; the undo of the boot hook will need one"
+  elif ! same_file "$saved" "$PI_COPY" && ! { keep_copy "$PI_COPY" parseinfo.sh.orig "$saved" && put_file "$saved" "$PI_COPY" 755; }; then
+    echo "BOOT HOOK FAILED: could not write $PI_COPY"
+    exit 1
   fi
   echo "parseinfo.sh already replaced (boot hook installed)"
   /bin/systemctl start AT-HUB.service >/dev/null 2>&1
   sleep 1
   echo "boot-fix log tail:"; tail -3 /opt/certfix/boot-fix.log 2>/dev/null
 fi
+# tail returns non-zero when there is no log yet; that is not a failure
+exit 0

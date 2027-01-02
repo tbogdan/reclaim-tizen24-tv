@@ -64,7 +64,7 @@ A one-command kit that patches what is still patchable on the TV. Every step is 
 | ✅ | **Certificate trust** | Adds the trust needed to install self-signed `.wgt` packages on Tizen 2.4: the Tizen Studio roots plus the kit's own root certificates (used to sign the apps locally). |
 | ✅ | **CA update (OS + browser)** | Adds the current root certificates to the OS bundle (`ca-certificate.crt`), the CApath directory (`/opt/etc/ssl/certs`) and the web-engine bundle (`ca.pem`) — add-only, the old roots stay. Fixes sites and apps whose TLS chains use newer or rotated roots. |
 | ✅ | **Firstscreen popups** | Suppresses the two "Unable to connect to the Samsung server" popups shown at boot. The patched firstscreen JS files are written to the root filesystem (with originals backed up) so they load from the very start of every boot; bind mount + process stop is the fallback if `/` cannot be remounted. |
-| ✅ | **Boot hook** | Re-applies the changes at every power-on: mounts, journal cleanup, the `save_error_log` freeze, forcing automatic software update off and the optional debloat watcher. |
+| ✅ | **Boot hook** | Re-applies the changes at every boot (a mains power cycle; standby does not count): mounts, journal cleanup, the `save_error_log` freeze, forcing automatic software update off and the optional debloat watcher. |
 | ✅ | **Auto-update lock** | Forces `db/menu/support/softwareupdate/autoupdate` to `0` at every boot so an unattended OTA firmware update cannot re-lock root and wipe the kit. Manual updates stay possible (`…/softwareupdate/enabled` is untouched); the original value is backed up and restored by undo. |
 | ✅ | **Optional apps** | Installs StremioK, Tizen 2.4 Media Player and inet-speed: downloaded from their pinned upstream release, SHA-256 checked, signed locally with the kit's certificate, registered in the app list with the TV's own DUID — no app binaries or device data in this repo. |
 | ✅ | **Debloat / speedup** | Stops a firmware daemon that burns two CPU cores, removes the leftover `FreeMyTVio` test app if present and clears leftover SQLite journals that block app launches. Other apps are never touched. |
@@ -159,6 +159,14 @@ The fallbacks are documented below:
    The kit's relay (`tools/relay.py` / `tools/relay.ps1`) then binds its outgoing connection to that
    address. If the alias is missing when the relay is needed, the installer offers to add it for you
    (one `sudo` / Administrator command) — the only step that ever needs elevated rights on the computer.
+
+   A relay started by the installer stops when the installer ends. For a shell on the TV afterwards,
+   start it by hand and connect (on Windows use `tools\relay.ps1`, see the file for its parameters):
+
+   ```sh
+   python3 tools/relay.py 26199 <TV_IP> 26101 192.168.250.6   # leave it running
+   sdb connect 127.0.0.1:26199                                # in a second terminal
+   ```
 
    **Step 2 — add the static route on the router**
 
@@ -279,7 +287,7 @@ prints a read-only verification summary at the end.
 
 The installer is idempotent: running it again on an already patched TV goes through the steps,
 re-checks everything and reports OK. If the HDC service keeps its SQLite lock on the T&C database,
-`02-tc.sh` falls back to writing a copy and renaming it over `data.db` (restart the TV if Smart Hub
+`02-tc.sh` falls back to writing a copy and renaming it over `data.db` (power cycle the TV from the mains if Smart Hub
 still shows the old T&C state).
 
 ## Steps at a glance
@@ -296,7 +304,8 @@ only to the problems you see on the TV. A skipped step uploads, downloads and wr
    `/opt/down/panels/apps/src/{app.js,distribution.min.js}` and re-enables apps in the WAS DB with
    the general query `UPDATE widgetinfo SET is_need_reset=0 WHERE is_need_reset=1;` (all rows/apps
    that were filtered out after reset; no per-app IDs; runs even if the JS files cannot be patched;
-   `is_hidden` is not touched) and removes the `.webappservice.db-journal`.
+   `is_hidden` is not touched). Removes the `.webappservice.db-journal` only after that update worked; when
+   the update fails, the step is listed as failed.
 3. **Certificate trust + CA** — asked as "invalid certification / 118 / 120, or HTTPS failures?".
    Adds the Tizen Studio roots and the kit's roots (`kit_dev_root.pem`, `kit_partner_root.pem`) with their
    SHA-1 fingerprints to the trust store and `fingerprint_list.xml`, and updates `ca-certificate.crt`,
@@ -348,7 +357,7 @@ Examples:
 - **Only one app**: answer `y` to that app (and `n` to the others). If you did not choose the trust
   step, the installer asks whether to apply it first (required for apps); say no and the app is skipped.
 - **Trust + popups without the boot hook**: `y` to trust and popups, `n` to the boot hook. The trust
-  fix lasts until the next power-off (its mounts live in RAM; the CA bundle changes are on `/opt` and
+  fix lasts until the next boot (its mounts live in RAM; the CA bundle changes are on `/opt` and
   stay); the popup fix stays because the patched firstscreen files are persisted on the root
   filesystem. You can re-run later to add the hook.
 - **Just check an already-patched TV**: answer `n` to every question — only the read-only verification runs.
@@ -363,6 +372,8 @@ Examples:
   - *Startup popups: do one or two 'cannot connect to Samsung' popups appear at boot?*
   - *Install StremioK / Tizen 2.4 Media Player / inet-speed?* (one question per app; downloads and
     re-signs only the app you answer yes to)
+  - *Replace the installed app?* (asked only if the TV has another version of a chosen app, or its
+    version cannot be read; the default is No, which leaves the installed app as it is)
   - *Extended debloat watcher: stop telemetry/auto-update/logging services and drop the YouTube/Netflix
     boot preloads (~250 MB RAM; runs ~170 s each boot; needs the boot hook)?*
   - *Keep those fixes after every reboot (boot hook)?* (asked only if a trust fix, popup fix or the
@@ -409,10 +420,15 @@ tested firmware (MD5 checksums baked into the scripts):
 
 Before changing files the kit keeps **one backup directory** on the TV:
 `/opt/backup/tv-root-kit/` (`ca-certificate.crt.orig`, `ca-certificate.crt.before-kit`,
-`parseinfo.sh.orig` + `.md5`, `webappservice.db.orig`, `hdc-data.db.orig`, `vconf-tc.orig`,
-`vconf-autoupdate.orig`, `firstscreen-DAO.js.orig`,
-`firstscreen-distribution.min.js.orig` (+ `.md5`), `panel-app.js.orig`,
-`panel-distribution.min.js.orig` (+ `.md5`), `debloat-watch.sh.before-kit`).
+`parseinfo.sh.orig`, `webappservice.db.orig`, `hdc-data.db.orig`, `vconf-tc.orig`,
+`vconf-autoupdate.orig`, `firstscreen-DAO.js.orig`, `firstscreen-distribution.min.js.orig`,
+`panel-app.js.orig`, `panel-distribution.min.js.orig`, `debloat-watch.sh.before-kit`).
+
+Each new backup gets a `.md5` file and is written through a temp file, a compare and a rename, so a
+power cut cannot leave half a backup. The kit checks the content of a backup every time, not only
+that the file exists. An empty, cut or kit-changed backup is never restored. It is replaced only when
+the file on the TV is still the original; else the step stops and keeps both files. Backups from
+older kit versions without a `.md5` are still used when their content passes the check.
 
 ## How root is obtained
 
@@ -430,10 +446,13 @@ shell access.
 
 ## Reboot
 
-- On this TV `systemctl reboot` may leave the screen black. To turn the TV off and on again, send the
-  remote power key (`KEY_POWER`) through the TV API instead (SSAP WebSocket on port 8001, method
-  `ms.remote.control`); in standby the TV answers Wake-on-LAN on its Ethernet MAC. The kit's
-  `/opt/certfix/boot-fix.sh` also handles the normal boot path.
+- To restart the TV, unplug it from the mains, wait 10 seconds and plug it in. This is a real boot:
+  the boot hook runs again.
+- The remote power key (`KEY_POWER`, also through the TV API: SSAP WebSocket on port 8001, method
+  `ms.remote.control`) and Wake-on-LAN only switch standby on and off. The TV keeps running, so the
+  boot hook does not run again.
+- `systemctl reboot` turns this TV fully off. It does not start again by itself and Wake-on-LAN does
+  not wake it; use the Power button or a mains power cycle.
 - After every boot `/opt/certfix/boot-fix.sh` (started from the replaced `/opt/etc/parseinfo.sh` via
   `AT-HUB.service`) re-applies the bind mounts, removes stale SQLite journals, stops
   `save_error_log` again and forces `db/menu/support/softwareupdate/autoupdate` to `0`. You do not
@@ -452,7 +471,8 @@ shell access.
   `/opt/backup/tv-root-kit/`), so firstscreen loads them from the very start of every boot. If the
   root filesystem cannot be remounted writable, it falls back to the bind mounts and the boot hook
   stops the early firstscreen process so the launcher restarts it with the patched files.
-- Check `/opt/certfix/boot-fix.log` on the TV to see the boot hook working.
+- Check `/opt/certfix/boot-fix.log` on the TV to see the boot hook working. The hook cuts the log to
+  its last 200 lines when it grows above 256 KB.
 
 ## What is changed on the TV
 
@@ -503,23 +523,25 @@ swap; vdfs4 refuses in-place overwrite), then `mount -o remount,ro /`.
 connect through sdb (Direct, or the relay on `127.0.0.1:26199`; an already connected relay on
 `127.0.0.1:26199` is reused), then ask one `y/N` question per undo item. Nothing is restored for a
 `n`. Stages run in the reverse order of the install and each one verifies the current TV file
-(MD5/counts) and its backup before touching anything; an unexpected state is skipped with a warning.
+(MD5/counts) and its backup before touching anything. A file that the kit did not change is skipped;
+a kit-changed file without a valid backup is a failed step, and nothing is deleted.
 
 | Question | What the undo stage does | Stage |
 |---|---|---|
-| 1. Boot hook | Restores the original `/opt/etc/parseinfo.sh` only when the current file is the kit awk wrapper; uses `/opt/backup/tv-root-kit/parseinfo.sh.orig` validated against the recorded `.md5` (or legacy known original MD5), falling back to `/opt/certfix/parseinfo-orig.sh`. Unknown wrappers are left untouched. Also restores `db/menu/support/softwareupdate/autoupdate` from `/opt/backup/tv-root-kit/vconf-autoupdate.orig`. Fixes are no longer re-applied at boot. | `23-undo-boothook.sh` |
+| 1. Boot hook | Restores the original `/opt/etc/parseinfo.sh` only when the current file is the kit awk wrapper, is missing, or is a cut copy of the wrapper or of the original; uses `/opt/backup/tv-root-kit/parseinfo.sh.orig` validated against the recorded `.md5` (or legacy known original MD5), falling back to `/opt/certfix/parseinfo-orig.sh`. Unknown wrappers are left untouched. Also restores `db/menu/support/softwareupdate/autoupdate` from `/opt/backup/tv-root-kit/vconf-autoupdate.orig`. Fixes are no longer re-applied at boot. | `23-undo-boothook.sh` |
 | 2. `webappservice.db` | Restores the snapshot taken before the kit registered apps (`webappservice.db.orig`) and clears the `widgetinfo` rows for the kit apps. It is not a factory-original database; if apps stay installed their Smart Hub entries disappear until you re-run the installer. | `25-undo-webappservice-db.sh` |
 | 3. Kit apps | Uninstalls `StremioK01`, `Tzn24MedPl` and `InetSpd001` if present (`wrt-installer -un`), removes their `widgetinfo` rows and icons. App settings are lost. | `24-undo-optional-apps.sh` |
 | 4. Debloat / watcher | Stops any running debloat watcher and removes `/opt/certfix/debloat-watch.sh`; sends `SIGCONT` so `save_error_log` runs again (only until the next boot if the boot hook is still installed). Removed bloat apps won't be restored. | `19-undo-debloat.sh` |
-| 5. Firstscreen popups | Unmounts bind mounts and restores the original `DAO.js` and `distribution.min.js` on the root filesystem from backups validated by the known original MD5 or the recorded `.md5` files (remount rw, rename swap, remount ro). The boot popups come back. | `22-undo-firstscreen.sh` |
-| 6. Trust + CA | Unmounts the trust/CA bind mounts (originals reappear), restores `/opt/share/ca-certificates/ca-certificate.crt` from `.orig` when it matches the known original MD5 or from `.before-kit` when the merge path created it, removes the CApath symlinks that point into `/opt/certfix/ca/newcerts`, removes `/opt/certfix` (kept if firstscreen is still bind-mounted). | `21-undo-trust.sh` |
-| 7. Apps panel | Restores the original `app.js` / `distribution.min.js` from `/usr/apps/org.volt.apps/src_original` when the patched files match the tested fast-path MD5, or from `/opt/backup/tv-root-kit/panel-*.orig` (validated against `.md5`) for generic patches. Unknown states are skipped. | `20-undo-apps-panel.sh` |
-| 8. Terms & Conditions | Restores the HDC database from `hdc-data.db.orig` (only when it holds the 5 kit-inserted rows; copies the data through a temp file and renames it over `data.db` so it also works while the HDC service keeps a SQLite lock) and writes the previous vconf values from `vconf-tc.orig` back (`vconftool set -f`). Backups exist only if the kit's T&C step created them. Restart the TV for the running service to reopen the restored DB. | `18-undo-tc.sh` |
-| 9. Delete kit leftovers | Removes `/opt/certfix` and `/opt/backup/tv-root-kit` — **all** backups are lost. Refuses while the boot hook, trust mounts or firstscreen mounts are still active. | `26-undo-delete-kit.sh` |
+| 5. Firstscreen popups | Unmounts bind mounts and restores the original `DAO.js` and `distribution.min.js` on the root filesystem from backups validated by the known original MD5 or the recorded `.md5` files (remount rw, rename swap, remount ro). A file that the kit did not change, for example from a newer firmware, is left as it is. The boot popups come back. | `22-undo-firstscreen.sh` |
+| 6. Trust + CA | Unmounts the trust/CA bind mounts (originals reappear), restores `/opt/share/ca-certificates/ca-certificate.crt` from `.orig` when it matches the known original MD5 or from `.before-kit` when the merge path created it (also when the bundle is missing or cut; another bundle that the kit did not change is left as it is), removes the CApath symlinks that point into `/opt/certfix/ca/newcerts`, removes `/opt/certfix` (kept if firstscreen is still bind-mounted; if the boot hook is still installed, only the trust files are removed, because the hook needs the folder at every boot; also kept if `parseinfo-orig.sh` or an older copy of it (`parseinfo-orig.sh.old`, `.old.old` and so on) in it is a copy that no other file holds, and the step prints the command that deletes the copy). | `21-undo-trust.sh` |
+| 7. Apps panel | Restores the original `app.js` / `distribution.min.js` from `/usr/apps/org.volt.apps/src_original` when those factory files exist and are not patched; they replace any other panel files, also ones that the kit did not change. Without them it uses `/opt/backup/tv-root-kit/panel-*.orig` (validated against `.md5`) and leaves a file that the kit did not change as it is. | `20-undo-apps-panel.sh` |
+| 8. Terms & Conditions | Restores the HDC database from `hdc-data.db.orig` (only when the database holds the 5 kit-inserted rows, or is missing or damaged; copies the data through a temp file and renames it over `data.db` so it also works while the HDC service keeps a shared SQLite lock). A database that cannot be read, for example because of an exclusive lock, is left as it is, and the step fails; restart the TV and run the undo again. Without a valid backup it deletes the 5 kit rows instead. It also writes the previous vconf values from `vconf-tc.orig` back (`vconftool set -f`). Backups exist only if the kit's T&C step created them. Power cycle the TV from the mains so the running service reopens the restored DB. | `18-undo-tc.sh` |
+| 9. Delete kit leftovers | Removes `/opt/certfix` and `/opt/backup/tv-root-kit` — **all** backups are lost. Refuses while the boot hook, trust mounts or firstscreen mounts are still active, while `parseinfo.sh` is missing or empty, or while a backup is still needed: it is deleted only when a comparison shows that the file on the TV is whole and has no kit change. A file in these folders that can be the only copy of its content, such as a kept copy (`NAME.kept-<md5>`), also stops it; the step prints the command that deletes the file. It is skipped when an earlier restore in the same run failed. | `26-undo-delete-kit.sh` |
 
-After the undo it runs the read-only verification (`08-verify.sh`) and `09-cleanup.sh` (removes kit
-temp files). Restart the TV from the remote (`KEY_POWER` + Wake-on-LAN, or a power cycle) so the
-services reload the restored files. Running `install.sh` / `install.bat` again re-applies anything
+A step that fails is listed at the end of the run and the script exits with code 1 (the installers do
+the same). After the undo it runs the read-only verification (`08-verify.sh`) and `09-cleanup.sh` (removes kit
+temp files). Unplug the TV from the mains and plug it in again so the services reload the restored
+files (standby is not enough). Running `install.sh` / `install.bat` again re-applies anything
 you undo.
 
 Not everything is reversible: bloat apps removed by debloat won't be restored, and
@@ -579,6 +601,9 @@ What you can do on top of that:
 - Do **not** update the firmware. An update can close the `vd_appinstall` hole and reset everything.
 - Turn Developer Mode off once you no longer need SDB.
 - Do not run heavy apps at the same time; 1.1 GB RAM and four cores is all this TV has.
+- We measured CPU, network and process tuning on this TV. None gave a measurable gain, and spreading
+  network interrupts over the cores (`rps_cpus`) made playback worse. The 800 MHz clock limit comes
+  from the firmware voltage table. The kit therefore changes none of it.
 
 ## Kit contents
 
@@ -590,6 +615,7 @@ undo.bat                       undo / restore (Windows 11 tested)
 tools/relay.py                 TCP relay used by install.sh (source = Host PC IP)
 tools/relay.ps1                same relay for Windows
 tools/sign-wgt.py              WGT signer (SHA-256, pure Python; used for the optional apps)
+tests/                         run.sh (macOS / Linux) and win/run.ps1 (Windows): checks without a TV
 payload/certfix/               copied to /opt/certfix (tizen/ incl. the kit roots, ca/, firstscreen/
                                fallback copies, fingerprint_list.xml, boot-fix.sh, parseinfo-orig.sh,
                                newcerts-links.txt, remount.txt; debloat-watch.sh is copied only by
@@ -600,6 +626,7 @@ payload/rkit-run.awk           awk bridge that sources /tmp/rkit-stage.sh as bas
 payload/sign/                  kit signing material: author + distributor key/cert (PEM) for the WGT signer
 payload/sql/                   hdc_disclaimer.sql + ws_*.sql
 payload/stages/                per-step root scripts (verification + patch logic) shared by all installers;
+                               backup-common.sh (backup checks) is put in front of every stage;
                                app-install-common.sh is appended to stages 10/11/12 into one script;
                                09-cleanup.sh removes the kit's temp files after the run;
                                07b-debloat-extended.sh installs/starts the optional debloat watcher;

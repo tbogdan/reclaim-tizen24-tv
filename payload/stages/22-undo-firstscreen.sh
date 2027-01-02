@@ -1,49 +1,72 @@
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH
-DAO=/usr/apps/org.volt.firstscreen/bin/src_original/models/DAO.js
-DIST=/usr/apps/org.volt.firstscreen/bin/src_original/distribution.min.js
-B=/opt/backup/tv-root-kit
-md5of() { md5sum "$1" 2>/dev/null | cut -d' ' -f1; }
-is_mounted() { awk -v t="$1" '$2==t{f=1} END{exit !f}' /proc/mounts; }
+STILL=0
 for t in "$DAO" "$DIST"; do
-  if is_mounted "$t"; then umount "$t" 2>/dev/null || umount -l "$t" 2>/dev/null; echo "unmounted $t"; fi
+  is_mounted "$t" || continue
+  if unmount_all "$t"; then echo "unmounted $t"; else echo "FIRSTSCREEN UNDO FAILED: could not unmount $t. Restart the TV, then run the undo again."; STILL=1; fi
 done
-DAO_ORIG_MD5=88060459b8ebd32e6417b1d8075dc197
-DIST_ORIG_MD5=c8e8bf32c50f7056e46f734693c283d5
-BDAO="$B/firstscreen-DAO.js.orig"
-BDIST="$B/firstscreen-distribution.min.js.orig"
-if [ ! -f "$BDAO" ] || [ ! -f "$BDIST" ]; then
-  echo "FIRSTSCREEN UNDO SKIPPED: original backups missing in $B"
-  exit 0
+[ "$STILL" = 0 ] || exit 1
+# boot-fix.sh mounts these copies again at the next boot, so they must go before any early exit below
+FSC=/opt/certfix/firstscreen
+if ! rm -f "$FSC/DAO.js" "$FSC/distribution.min.js"; then
+  echo "FIRSTSCREEN UNDO FAILED: could not remove the patched files in $FSC"
+  exit 1
 fi
-OK=0
-if [ "$(md5of "$BDAO")" = "$DAO_ORIG_MD5" ] && [ "$(md5of "$BDIST")" = "$DIST_ORIG_MD5" ]; then
-  OK=1
-elif [ -f "$BDAO.md5" ] && [ -f "$BDIST.md5" ]; then
-  r1="$(tr -d ' \t\r\n' < "$BDAO.md5" 2>/dev/null)"
-  r2="$(tr -d ' \t\r\n' < "$BDIST.md5" 2>/dev/null)"
-  if [ "$(md5of "$BDAO")" = "$r1" ] && [ "$(md5of "$BDIST")" = "$r2" ] && \
-     ! grep -q 'tv-fix suppressed' "$BDAO" 2>/dev/null && ! grep -q 'tv-fix suppressed' "$BDIST" 2>/dev/null; then
-    OK=1
+rmdir "$FSC" 2>/dev/null
+RESTORE=""
+check_fs() { # $1 live file, $2 backup name
+  if valid_backup "$2"; then
+    same_as_backup "$2" "$1" && return
+    if may_replace "$1" "$2" fs_patched; then
+      RESTORE="$RESTORE $2"
+    else
+      echo "NOTE: the kit did not change $1, so it is left as it is. An older original is in $BK/$2"
+    fi
+  elif fs_patched "$1" || cut_live "$1" "$2" || { [ ! -s "$1" ] && have_backup "$2"; }; then
+    echo "FIRSTSCREEN UNDO FAILED: $1 is patched, not complete or missing, and there is no valid backup of it. Run mount -o remount,rw / on the TV, put the original file from the firmware back at this path and run mount -o remount,ro / there. Then run the undo again."
+    STILL=1
   fi
-fi
-if [ "$OK" != "1" ]; then
-  echo "FIRSTSCREEN UNDO SKIPPED: backup files do not match the recorded original checksums"
+}
+check_fs "$DAO" firstscreen-DAO.js.orig
+check_fs "$DIST" firstscreen-distribution.min.js.orig
+[ "$STILL" = 0 ] || exit 1
+if [ -z "$RESTORE" ]; then
+  echo "FIRSTSCREEN UNDO SKIPPED: files already match the original backups, or were not patched"
   exit 0
 fi
-if [ "$(md5of "$DAO")" = "$(md5of "$BDAO")" ] && [ "$(md5of "$DIST")" = "$(md5of "$BDIST")" ]; then
-  echo "FIRSTSCREEN UNDO SKIPPED: files already match the original backups"
-  exit 0
-fi
-if mount -o remount,rw / 2>/dev/null; then
-  cp "$BDAO" "$DAO.kitnew"
-  cp "$BDIST" "$DIST.kitnew"
-  mv "$DAO" "$DAO.undoold" && mv "$DAO.kitnew" "$DAO"
-  mv "$DIST" "$DIST.undoold" && mv "$DIST.kitnew" "$DIST"
-  chmod 777 "$DAO" "$DIST"; chown root:root "$DAO" "$DIST"; chsmack -a _ "$DAO" "$DIST" 2>/dev/null
-  rm -f "$DAO.undoold" "$DIST.undoold"
-  sync
-  mount -o remount,ro / 2>/dev/null
-  echo "firstscreen restored: DAO md5=$(md5of "$DAO") DIST md5=$(md5of "$DIST")"
-else
+if ! mount -o remount,rw / 2>/dev/null; then
   echo "FIRSTSCREEN UNDO FAILED: / could not be remounted rw"
+  exit 1
 fi
+live_of() { case "$1" in firstscreen-DAO*) echo "$DAO" ;; *) echo "$DIST" ;; esac; }
+# vdfs4 returns "Text file busy" for a write in place, so write new files and rename them
+COPIED=1
+for n in $RESTORE; do
+  t="$(live_of "$n")"
+  cp "$(backup_path "$n")" "$t.kitnew" && same_as_backup "$n" "$t.kitnew" || COPIED=0
+done
+if [ "$COPIED" = 0 ]; then
+  rm -f "$DAO.kitnew" "$DIST.kitnew"
+  mount -o remount,ro / 2>/dev/null
+  echo "FIRSTSCREEN UNDO FAILED: could not copy the backups to /; left unchanged. Run the undo again."
+  exit 1
+fi
+sync
+for n in $RESTORE; do
+  t="$(live_of "$n")"
+  if same_as_backup "$n" "$t.kitnew"; then
+    # a missing file is restored too; if the second rename fails, put the current file back
+    { [ ! -e "$t" ] || mv "$t" "$t.undoold"; } && { mv "$t.kitnew" "$t" || { [ ! -e "$t.undoold" ] || mv "$t.undoold" "$t"; }; }
+  fi
+  rm -f "$t.kitnew"
+  chmod 777 "$t"; chown root:root "$t"; chsmack -a _ "$t" 2>/dev/null
+  if same_as_backup "$n" "$t"; then
+    rm -f "$t.undoold"
+  else
+    echo "FIRSTSCREEN UNDO FAILED: could not restore $t. Run the undo again."
+    STILL=1
+  fi
+done
+sync
+mount -o remount,ro / 2>/dev/null
+[ "$STILL" = 0 ] || exit 1
+echo "firstscreen restored: DAO md5=$(md5of "$DAO") DIST md5=$(md5of "$DIST")"

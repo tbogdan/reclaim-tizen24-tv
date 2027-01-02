@@ -16,6 +16,8 @@ set "SDB="
 set "SERIAL="
 set "DEV_IP="
 set "PY="
+set "RELAY_PID="
+if exist "%TMP%\failed.txt" del /q "%TMP%\failed.txt"
 
 echo ==============================================================
 echo  reclaim-tizen24-tv - UNDO / RESTORE
@@ -25,7 +27,7 @@ echo ==============================================================
 
 rem ---------- dependencies ----------
 where curl.exe >nul 2>&1
-if errorlevel 1 echo   ! curl.exe not found - TV API check is skipped, sdb connection still tried
+if errorlevel 1 echo   ^^! curl.exe not found - TV API check is skipped, sdb connection still tried
 if defined SDB_BIN if exist "%SDB_BIN%" set "SDB=%SDB_BIN%"
 if not defined SDB for /f "delims=" %%i in ('where sdb.exe 2^>nul') do if not defined SDB set "SDB=%%i"
 if not defined SDB if exist "%USERPROFILE%\tizen-studio\tools\sdb.exe" set "SDB=%USERPROFILE%\tizen-studio\tools\sdb.exe"
@@ -76,14 +78,14 @@ echo == Checking TV at http://%TV_IP%:8001/api/v2/
 if exist "%TMP%\api.txt" del /q "%TMP%\api.txt"
 where curl.exe >nul 2>&1
 if not errorlevel 1 (
-  powershell -NoProfile -Command "try { $d=(Invoke-RestMethod -UseBasicParsing -TimeoutSec 6 'http://%TV_IP%:8001/api/v2/').device; Write-Output ('MODEL='+$d.model); Write-Output ('MODNAME='+$d.modelName); Write-Output ('DEVMODE='+$d.developerMode); Write-Output ('DEV_IP='+$d.developerIP); Write-Output ('COUNTRY='+$d.countryCode) } catch { }" > "%TMP%\api.txt" 2>nul
+  powershell -NoProfile -Command "try { $d=(Invoke-RestMethod -UseBasicParsing -TimeoutSec 6 'http://%TV_IP%:8001/api/v2/').device; Write-Output ('MODEL='+$d.model); Write-Output ('MODNAME='+$d.modelName); Write-Output ('DEVMODE='+$d.developerMode); Write-Output ('DEV_IP='+$d.developerIP); Write-Output ('COUNTRY='+$d.countryCode) } catch { }" < nul > "%TMP%\api.txt" 2>nul
 )
 for /f "usebackq tokens=1,* delims==" %%a in ("%TMP%\api.txt") do set "%%a=%%b"
 if defined MODEL (
   echo   OK TV API reachable
   echo   TV: modelName=%MODNAME% model=%MODEL% country=%COUNTRY% developerMode=%DEVMODE% developerIP=%DEV_IP%
 ) else (
-  echo   ! TV API did not answer - trying sdb directly
+  echo   ^^! TV API did not answer - trying sdb directly
 )
 
 rem ---------- sdb connection ----------
@@ -98,23 +100,22 @@ if not defined SERIAL (
   if not errorlevel 1 set "SERIAL=127.0.0.1:26199"
 )
 if not defined SERIAL if defined DEV_IP (
-  echo   ! direct connection failed ^(TV only accepts connections from Host PC IP = %DEV_IP%^)
-  powershell -NoProfile -Command "(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue).IPAddress" > "%TMP%\ips.txt" 2>nul
+  echo   ^^! direct connection failed ^(TV only accepts connections from Host PC IP = %DEV_IP%^)
+  powershell -NoProfile -Command "(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue).IPAddress" < nul > "%TMP%\ips.txt" 2>nul
   findstr /x /c:"%DEV_IP%" "%TMP%\ips.txt" >nul
   if not errorlevel 1 (
-    start "" /b powershell -NoProfile -ExecutionPolicy Bypass -File "%KIT%\tools\relay.ps1" -ListenPort 26199 -TvIp %TV_IP% -TvPort 26101 -SourceIp %DEV_IP%
-    timeout /t 2 /nobreak >nul
+    call :start_relay
     call :try_relay
     if not errorlevel 1 set "SERIAL=127.0.0.1:26199"
   ) else (
-    echo   ! This PC does not have the address %DEV_IP% yet ^(the TV expects it as source address^).
-    echo   ! Add it from an Administrator prompt: netsh interface ipv4 add address "Ethernet" %DEV_IP% 255.255.255.0
+    echo   ^^! This PC does not have the address %DEV_IP% yet ^(the TV expects it as source address^).
+    echo   ^^! Add it from an Administrator prompt: netsh interface ipv4 add address "Ethernet" %DEV_IP% 255.255.255.0
   )
 )
 if not defined SERIAL (
-  echo   ! The TV only accepts connections whose source address equals developerIP=%DEV_IP%.
-  echo   ! If %DEV_IP% is an alias on this PC, add a static route on the router: 192.168.250.0/24 -^> this computer's LAN IP.
-  echo   ! Add the alias / route ^(README.md section 3^) or set Developer Mode -^> Host PC IP = this computer and restart the TV.
+  echo   ^^! The TV only accepts connections whose source address equals developerIP=%DEV_IP%.
+  echo   ^^! If %DEV_IP% is an alias on this PC, add a static route on the router: 192.168.250.0/24 -^> this computer's LAN IP.
+  echo   ^^! Add the alias / route ^(README.md section 3^) or set Developer Mode -^> Host PC IP = this computer, then unplug the TV from the mains and plug it in again.
   echo [ERROR] Cannot connect via sdb. Check the TV is on, Developer Mode is ON, and port 26101 is reachable.
   goto :fail
 )
@@ -128,10 +129,9 @@ if not exist "%PAYLOAD%\rkit-run.awk" (
 )
 "%SDB%" -s %SERIAL% push "%PAYLOAD%\rkit-run.awk" /tmp/rkit-run.awk < nul >nul 2>&1
 call :stage 00-id.sh
-type "%TMP%\rk_out.txt"
 findstr /c:"uid=0(root)" "%TMP%\rk_out.txt" >nul
 if errorlevel 1 (
-  echo [ERROR] No root via bridge ^(id != uid=0^)
+  echo [ERROR] No root via bridge ^(id ^^!= uid=0^)
   goto :fail
 )
 echo   OK root shell ^(uid=0^) via vd_appinstall bridge
@@ -158,7 +158,7 @@ call :ask "4) Debloat: resume save_error_log, stop/remove the debloat watcher (r
 if not errorlevel 1 set "DO_DEBL=1"
 call :ask "5) Firstscreen popups: restore the original files (the boot popups come back)?"
 if not errorlevel 1 set "DO_FS=1"
-call :ask "6) Trust store + CA update: unmount, restore the OS CA bundle, remove added CApath links and /opt/certfix?"
+call :ask "6) Trust store + CA update: unmount, restore the OS CA bundle, remove added CApath links and /opt/certfix (kept while the boot hook is installed)?"
 if not errorlevel 1 set "DO_TRUST=1"
 call :ask "7) Apps panel: restore the original panel files (the panel bug comes back)?"
 if not errorlevel 1 set "DO_PANEL=1"
@@ -171,63 +171,79 @@ rem ---------- undo steps (reverse order of install; each stage verifies the sta
 if not defined DO_BOOT goto :skip_boot
 echo.
 echo == Undo boot hook
-call :stage 23-undo-boothook.sh
+call :stage 23-undo-boothook.sh "boot hook"
 :skip_boot
 if not defined DO_DB goto :skip_db
 echo.
 echo == Restore webappservice.db
-call :stage 25-undo-webappservice-db.sh
+call :stage 25-undo-webappservice-db.sh "webappservice.db"
 :skip_db
 if not defined DO_APPS goto :skip_apps
 echo.
 echo == Uninstall kit apps
-call :stage 24-undo-optional-apps.sh
+call :stage 24-undo-optional-apps.sh "apps"
 :skip_apps
 if not defined DO_DEBL goto :skip_debl
 echo.
 echo == Resume save_error_log
-call :stage 19-undo-debloat.sh
+call :stage 19-undo-debloat.sh "debloat"
 :skip_debl
 if not defined DO_FS goto :skip_fs
 echo.
 echo == Restore firstscreen files
-call :stage 22-undo-firstscreen.sh
+call :stage 22-undo-firstscreen.sh "firstscreen"
 :skip_fs
+rem the kit bundle is the reference that stages 21 and 26 check the CA backup against
+if defined DO_DEL goto :push_ca
+if not defined DO_TRUST goto :skip_trust
+:push_ca
+"%SDB%" -s %SERIAL% push "%PAYLOAD%\certfix\ca-certificate.crt" /tmp/kit-ca-certificate.crt < nul >nul 2>&1
 if not defined DO_TRUST goto :skip_trust
 echo.
 echo == Remove trust store + CA
-call :stage 21-undo-trust.sh
+call :stage 21-undo-trust.sh "trust"
 :skip_trust
 if not defined DO_PANEL goto :skip_panel
 echo.
 echo == Restore Apps panel files
-call :stage 20-undo-apps-panel.sh
+call :stage 20-undo-apps-panel.sh "panel"
 :skip_panel
 if not defined DO_TC goto :skip_tc
 echo.
 echo == Restore Terms ^& Conditions database + vconf
-call :stage 18-undo-tc.sh
+call :stage 18-undo-tc.sh "T and C"
 :skip_tc
 if not defined DO_DEL goto :skip_del
 echo.
 echo == Delete kit leftovers
-call :stage 26-undo-delete-kit.sh
+rem a failed restore still needs the backups
+if exist "%TMP%\failed.txt" goto :keep_backups
+call :stage 26-undo-delete-kit.sh "delete kit"
+goto :skip_del
+:keep_backups
+echo   ^^! Skipped: a restore failed, so the backups in /opt/backup/tv-root-kit were kept. Run the undo again.
+call :note_fail "delete kit"
 :skip_del
 
 echo.
 echo == Current state ^(read-only^)
-call :stage 08-verify.sh
+call :stage 08-verify.sh "verification"
 
 echo.
 echo == Cleanup ^(TV temp files^)
-call :stage 09-cleanup.sh
+call :stage 09-cleanup.sh "cleanup (TV temp files)"
 
 echo.
-echo == Done.
+if exist "%TMP%\failed.txt" (echo == Finished with errors.) else echo == Done.
 echo   - Restored files come from /opt/backup/tv-root-kit/ ^(on the TV^).
-echo   - Restart the TV ^(remote KEY_POWER -^> Wake-on-LAN, or power cycle^) so services reload the restored files.
+echo   - Unplug the TV from the mains, wait 10 seconds and plug it in, so services reload the restored files. Standby ^(KEY_POWER^) is not enough.
 echo   - Undoing a fix brings its original TV problem back ^(T^&C screen / Apps panel / boot popups^). You can re-run install.bat at any time.
-exit /b 0
+call :cleanup
+if not exist "%TMP%\failed.txt" exit /b 0
+echo.
+echo These steps failed:
+type "%TMP%\failed.txt"
+exit /b 1
 
 rem ================= subroutines =================
 :ask
@@ -248,7 +264,7 @@ if not errorlevel 1 (
 )
 "%SDB%" disconnect 127.0.0.1:26199 >nul 2>&1
 "%SDB%" connect 127.0.0.1:26199 >nul 2>&1
-timeout /t 1 /nobreak >nul
+ping -n 2 127.0.0.1 >nul
 "%SDB%" devices 2>nul | findstr /r /c:"^127\.0\.0\.1:26199.*device" >nul
 if not errorlevel 1 (
   "%SDB%" -s 127.0.0.1:26199 push "%TMP%\relay-probe.txt" /tmp/rkit-probe.txt < nul >nul 2>&1
@@ -257,19 +273,68 @@ if not errorlevel 1 (
 exit /b 1
 
 :stage
-rem %1 = stage script name in payload\stages (runs as root on the TV via the awk bridge)
-"%SDB%" -s %SERIAL% push "%STAGES%\%~1" /tmp/rkit-stage.sh < nul >nul 2>&1
+rem %1 = stage script name in payload\stages (runs as root on the TV via the awk bridge), %2 = name in the failure list
+set "STEP=%~2"
+if not defined STEP set "STEP=%~1"
+call :stage_file "%STAGES%\%~1" "%~1"
+if not errorlevel 1 exit /b 0
+call :note_fail "%STEP%"
+exit /b 1
+
+:stage_file
+rem %1 = local stage file to push as /tmp/rkit-stage.sh, %2 = stage label; errorlevel 1 when it failed
+rem every stage gets the shared backup functions in front; the file keeps the stage's own name
+if not exist "%TMP%\joined" mkdir "%TMP%\joined"
+type "%STAGES%\backup-common.sh" > "%TMP%\joined\%~nx1"
+if errorlevel 1 goto :stage_noprep
+type "%~1" >> "%TMP%\joined\%~nx1"
+if errorlevel 1 goto :stage_noprep
+"%SDB%" -s %SERIAL% push "%TMP%\joined\%~nx1" /tmp/rkit-stage.sh < nul >nul 2>&1
+if errorlevel 1 (
+  echo   ^^! sdb push failed: %~2
+  exit /b 1
+)
 "%SDB%" -s %SERIAL% shell "0;vd_appinstall a a;awk${IFS}-f${IFS}/tmp/rkit-run.awk" < nul > "%TMP%\rk_out.txt" 2>&1
 type "%TMP%\rk_out.txt"
 findstr /b /c:"RKIT_RC=0" "%TMP%\rk_out.txt" >nul
-if errorlevel 1 echo   ! stage %~1 returned non-zero
-goto :eof
+if not errorlevel 1 exit /b 0
+echo   ^^! stage %~2 returned non-zero
+exit /b 1
+:stage_noprep
+echo   ^^! could not prepare stage %~2
+exit /b 1
+
+:note_fail
+rem %1 = name of a failed step, listed at the end
+>> "%TMP%\failed.txt" echo     - %~1
+exit /b 0
+
+:start_relay
+rem Start tools\relay.ps1 and remember its process id, so that only this relay is stopped at the end
+set "KIT_RELAY=%KIT%\tools\relay.ps1"
+if exist "%TMP%\relay.pid" del /q "%TMP%\relay.pid"
+powershell -NoProfile -Command "$a = '-NoProfile -ExecutionPolicy Bypass -File ' + [char]34 + $env:KIT_RELAY + [char]34 + ' -ListenPort 26199 -TvIp ' + $env:TV_IP + ' -TvPort 26101 -SourceIp ' + $env:DEV_IP; $p = Start-Process powershell -ArgumentList $a -NoNewWindow -PassThru; [IO.File]::WriteAllText($env:TMP + '\relay.pid', [string]$p.Id)" < nul
+if exist "%TMP%\relay.pid" set /p RELAY_PID=<"%TMP%\relay.pid"
+ping -n 3 127.0.0.1 >nul
+exit /b 0
+
+:cleanup
+rem Stop the relay only when this script started it; a relay the user started stays
+if not defined RELAY_PID exit /b 0
+powershell -NoProfile -Command "if (Get-Process -Id %RELAY_PID% -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }" < nul
+if errorlevel 1 exit /b 0
+"%SDB%" disconnect 127.0.0.1:26199 < nul >nul 2>&1
+taskkill /PID %RELAY_PID% /F >nul 2>&1
+set "RELAY_PID="
+exit /b 0
 
 :abort
+call :cleanup
 echo Aborted.
 exit /b 1
 
 :fail
+call :cleanup
 echo.
 echo FAILED.
 exit /b 1

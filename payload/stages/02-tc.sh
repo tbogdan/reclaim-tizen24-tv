@@ -5,7 +5,6 @@ COUNTRY="$(printf '%s' "${COUNTRY:-}" | tr -d '\r')"
 MODEL="$(printf '%s' "${MODEL:-}" | tr -d '\r')"
 echo "country selected: ${COUNTRY:-<none>} model: ${MODEL:-<auto>}"
 HDB=/opt/usr/apps/org.tizen.homedatacontrol-service/data/data.db
-BK=/opt/backup/tv-root-kit
 echo "HDC db: $HDB $([ -f $HDB ] && echo present || echo MISSING)"
 # Columns used by payload/sql/hdc_disclaimer.sql (33 positional values). We build the INSERT
 # with explicit column names so a compatible table with a different column order still works,
@@ -14,6 +13,7 @@ REQ_COLS="id disorder displayWindow version title intro details button1 button2 
 COL_LIST="$(printf '%s' "$REQ_COLS" | tr ' ' ',')"
 SQL_TRANSFORM="s/INSERT INTO table_home_data_disclaimer_info VALUES(/INSERT INTO table_home_data_disclaimer_info ($COL_LIST) VALUES(/"
 TC_OK=0
+FAIL=0
 if [ -f "$HDB" ]; then
   DB_COLS="$(sqlite3 "$HDB" ".timeout 5000" "PRAGMA table_info(table_home_data_disclaimer_info);" 2>/dev/null | awk -F'|' 'NF >= 2 { print $2 }')"
   if [ -z "$DB_COLS" ]; then
@@ -35,6 +35,11 @@ if [ -f "$HDB" ]; then
       elif [ -z "$COUNTRY" ]; then
         echo "T&C SKIPPED: no country selected (COUNTRY empty)"
         TC_OK=0
+      elif ! save_backup "$HDB" hdc-data.db.orig replace; then
+        echo "T&C BACKUP FAILED: could not save a valid backup of $HDB; database left unchanged"
+        valid_backup hdc-data.db.orig && [ "$(db_state "$HDB")" = damaged ] && echo "The database is damaged, but its backup is good: run the undo with step 8 (T&C), then install again."
+        TC_OK=0
+        FAIL=1
       else
         insert_sql() { # writes a transaction with explicit column names; $1 = db path, reads SQL to stdout
           echo ".timeout 5000"
@@ -44,9 +49,8 @@ if [ -f "$HDB" ]; then
           echo "COMMIT;"
         }
         echo "T&C rows missing -> inserting (country=$COUNTRY)"
-        mkdir -p "$BK"
-        [ -f "$BK/hdc-data.db.orig" ] || cp "$HDB" "$BK/hdc-data.db.orig"
-        insert_sql "$HDB" | sqlite3 "$HDB" 2>/dev/null
+        # after a failed write the database can need its journal
+        insert_sql "$HDB" | sqlite3 "$HDB" 2>/dev/null && rm -f /opt/usr/apps/org.tizen.homedatacontrol-service/data/data.db-journal
         n="$(sqlite3 "$HDB" ".timeout 5000" "select count(*) from table_home_data_disclaimer_info;" 2>/dev/null)"
         if [ "$n" = "5" ]; then
           echo "T&C rows inserted (5)"
@@ -55,50 +59,56 @@ if [ -f "$HDB" ]; then
           # copy of the DB and atomically renaming it over the original (the running service keeps
           # its old open file until the TV restarts or reopens the HDC database).
           echo "HDC db is busy (rows=$n after direct write) - inserting into a copy and renaming it"
-          rm -f "$HDB.kitnew"
-          cp -a "$HDB" "$HDB.kitnew"
-          sqlite3 "$HDB.kitnew" ".timeout 5000" "DELETE FROM table_home_data_disclaimer_info;" 2>/dev/null
-          insert_sql "$HDB.kitnew" | sqlite3 "$HDB.kitnew" 2>&1
-          rm -f "${HDB}.kitnew-journal"
-          n2="$(sqlite3 "$HDB.kitnew" ".timeout 5000" "select count(*) from table_home_data_disclaimer_info;" 2>/dev/null)"
-          if [ "$n2" = "5" ]; then
-            rm -f "${HDB}-journal"
-            mv "$HDB.kitnew" "$HDB"
-            echo "T&C rows inserted via rename (5); restart the TV if Smart Hub still shows the old T&C screen"
+          rm -f "$HDB.kitnew" "$HDB.kitnew-journal"
+          n2=""
+          if cp -a "$HDB" "$HDB.kitnew"; then
+            sqlite3 "$HDB.kitnew" ".timeout 5000" "DELETE FROM table_home_data_disclaimer_info;" 2>/dev/null
+            insert_sql "$HDB.kitnew" | sqlite3 "$HDB.kitnew" 2>&1
+            n2="$(sqlite3 "$HDB.kitnew" ".timeout 5000" "select count(*) from table_home_data_disclaimer_info;" 2>/dev/null)"
+          fi
+          if [ "$n2" = "5" ] && place_db "$HDB" && hdc_patched "$HDB"; then
+            echo "T&C rows inserted via rename (5); if Smart Hub still shows the old T&C screen, unplug the TV from the mains, wait 10 seconds and plug it in"
           else
-            rm -f "$HDB.kitnew"
-            echo "T&C DB INSERT FAILED: row count=$n2 - left untouched"
+            rm -f "$HDB.kitnew" "$HDB.kitnew-journal"
+            echo "T&C DB INSERT FAILED: row count=${n2:-?} - left untouched"
             TC_OK=0
+            FAIL=1
           fi
         fi
       fi
-      rm -f /opt/usr/apps/org.tizen.homedatacontrol-service/data/data.db-journal
     fi
   fi
 fi
 if [ "$TC_OK" != "1" ]; then
   echo "T&C vconf NOT touched (database not compatible / not patched)"
-  exit 0
+  exit $FAIL
 fi
 if [ ! -x /usr/bin/vconftool ]; then
   echo "T&C vconf SKIPPED: /usr/bin/vconftool not present on this firmware"
   exit 0
 fi
-getv() { /usr/bin/vconftool get "$1" 2>/dev/null | head -1; }
 setv() {
   t="$1"; k="$2"; v="$3"
   [ -z "$v" ] && { echo "vconf skip (empty): $k"; return; }
-  cur="$(getv "$k")"
-  if [ "$cur" = "$k,$t,$v" ]; then echo "vconf ok: $k = $v"; else
-    if /usr/bin/vconftool set -t "$t" -f "$k" "$v" >/dev/null 2>&1; then echo "vconf set: $k = $v ($t)"; else echo "vconf set FAILED: $k = $v ($t)"; fi; fi
+  if [ "$(getv "$k")" = "$k,$t,$v" ]; then echo "vconf ok: $k = $v"
+  elif [ "$SAVED" = 0 ]; then echo "vconf NOT set (no valid backup): $k"; FAIL=1
+  elif set_vconf "$k" "$t,$v"; then echo "vconf set: $k = $v ($t)"
+  else echo "vconf set FAILED: $k = $v ($t)"; FAIL=1; fi
 }
-if [ ! -f "$BK/vconf-tc.orig" ]; then
-  mkdir -p "$BK"
-  {
-    echo "db/comss/modelid|$(getv db/comss/modelid)"
-    echo "db/comss/countrycode|$(getv db/comss/countrycode)"
-    echo "db/menu/smart_hub/homedatacontrol/defaultdisclaimeragree|$(getv db/menu/smart_hub/homedatacontrol/defaultdisclaimeragree)"
-  } > "$BK/vconf-tc.orig"
+SAVED=1
+if ! valid_backup vconf-tc.orig; then
+  VTMP=/tmp/rkit-vconf
+  for k in $VCONF_TC_KEYS; do
+    cur="$(getv "$k")"
+    case "$cur" in "$k,"*) ;; *) cur= ;; esac # no value
+    echo "$k|$cur"
+  done > "$VTMP"
+  if ! save_backup "$VTMP" vconf-tc.orig; then
+    echo "T&C BACKUP FAILED: could not save the vconf values; vconf left unchanged"
+    SAVED=0
+    FAIL=1
+  fi
+  rm -f "$VTMP"
 fi
 if [ -z "$MODEL" ]; then
   MODEL="$(getv db/comss/modelid | cut -d, -f3)"
@@ -111,3 +121,4 @@ else
   echo "vconf skip: model id unknown (not overriding db/comss/modelid)"
 fi
 echo "vconf now: $(getv db/comss/modelid) | $(getv db/comss/countrycode) | $(getv db/menu/smart_hub/homedatacontrol/defaultdisclaimeragree)"
+exit $FAIL

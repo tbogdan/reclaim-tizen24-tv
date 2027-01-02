@@ -3,58 +3,36 @@ export PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH
 FPL_ORIG_MD5=ddb7aec105f0fead54235c2a69ddf814
 FPL_PREV_MD5=dead4dd571785385321874a9e08ad4b7
 FPL_NEW_MD5=b2f5efcbdb0bd792bf74dc304d57fe1a
-CA_BUNDLE_ORIG_MD5=e9a146d885528f321aa957c788a0ec1f
-CA_BUNDLE_NEW_MD5=edb93c9f3331822e827572f6a44041f1
 CA_PEM_ORIG_MD5=2e8daa7a98e2f9005c9a5f1bb0850f36
 CA_PEM_ORIG2_MD5=d7b6d8bd52a4491ba459e4c9f2a29a0d
 CA_PEM_NEW_MD5=69ea6a87afba5abe55fd23726f3494a9
 P=/tmp/kit-payload
-md5of() { md5sum "$1" 2>/dev/null | cut -d' ' -f1; }
-is_mounted() { awk -v t="$1" '$2==t{f=1} END{exit !f}' /proc/mounts; }
-bind_once() { [ -e "$1" ] && [ -e "$2" ] || { echo "bind SKIPPED (missing source/target): $1 -> $2"; return 0; }; is_mounted "$2" || mount --bind "$1" "$2"; }
-# Add missing PEM certificates from $2 to the existing bundle $1, writing $3.
-# Existing content is kept verbatim; only certificates whose base64 body is not already present
-# are appended. Returns 0 if certs were added, 3 if none were missing, 2 on error.
-merge_pem() {
-  MERGE_ADD="$3.add"
-  rm -f "$MERGE_ADD" "$3"
-  awk -v add="$MERGE_ADD" '
-  FILENAME == ARGV[1] {
-    line=$0; sub(/\r$/, "", line)
-    if (line == "-----BEGIN CERTIFICATE-----") { inblk=1; body=""; next }
-    if (line == "-----END CERTIFICATE-----") {
-      if (inblk) { seen[body]=1; n1++ }
-      inblk=0; next
-    }
-    if (inblk) { t=line; gsub(/[[:space:]]/, "", t); body=body t }
-    next
-  }
-  FILENAME == ARGV[2] {
-    line=$0; sub(/\r$/, "", line)
-    if (line == "-----BEGIN CERTIFICATE-----") { inblk=2; body=""; block=line "\n"; next }
-    if (line == "-----END CERTIFICATE-----") {
-      if (inblk == 2) {
-        block=block line "\n"; n2++
-        if (!(body in seen)) { printf "%s", block >> add; seen[body]=1; added++ }
-      }
-      inblk=0; next
-    }
-    if (inblk == 2) { block=block line "\n"; t=line; gsub(/[[:space:]]/, "", t); body=body t }
-    next
-  }
-  END {
-    if (n2 == 0) exit 2
-    if (added == 0) exit 3
-  }' "$1" "$2"
-  rc=$?
-  [ -f "$MERGE_ADD" ] || : > "$MERGE_ADD"
-  cat "$1" > "$3" || { rm -f "$MERGE_ADD" "$3"; return 2; }
-  if [ -s "$MERGE_ADD" ]; then
-    printf '\n' >> "$3"
-    cat "$MERGE_ADD" >> "$3"
-  fi
-  rm -f "$MERGE_ADD"
-  return "$rc"
+FAIL=0
+bind_once() { [ -e "$1" ] && [ -e "$2" ] || { echo "bind SKIPPED (missing source/target): $1 -> $2"; return 0; }; is_mounted "$2" || mount --bind "$1" "$2" || { echo "TRUST STORE FAILED: could not mount $1 over $2"; FAIL=1; return 1; }; }
+# The boot hook mounts /opt/certfix/ca/ca.pem when it exists, so it may only stay there when this
+# stage mounts it. A file that is mounted now is left alone.
+drop_ca_pem() { is_mounted /usr/share/cert/ca.pem || rm -f /opt/certfix/ca/ca.pem; }
+TMPP=/opt/certfix/.ca.pem.kitnew
+place_ca_pem() { # rename the finished $TMPP to /opt/certfix/ca/ca.pem
+  chown root:root "$TMPP" 2>/dev/null; chmod 644 "$TMPP" 2>/dev/null; chsmack -a _ "$TMPP" 2>/dev/null
+  sync
+  mv -f "$TMPP" /opt/certfix/ca/ca.pem && sync
+}
+kit_copy_failed() { # $1 what could not be copied
+  # the boot hook mounts these when they exist; remove partial copies that are not mounted now
+  drop_ca_pem
+  is_mounted /usr/share/cert-svc/certs/code-signing/tizen || rm -rf /opt/certfix/tizen
+  is_mounted /usr/share/wrt-engine/fingerprint_list.xml || rm -f /opt/certfix/fingerprint_list.xml
+  echo "TRUST STORE FAILED: could not copy $1 to /opt/certfix. Run the installer again before you unplug the TV from the mains."
+  exit 1
+}
+# Number of distinct certificates in $1. The kit bundle has duplicates, and merge_pem skips them.
+distinct_certs() {
+  awk '{ gsub(/[[:space:]]/, "") }
+  /^-----BEGINCERTIFICATE-----$/ { inblk=1; body=""; next }
+  /^-----ENDCERTIFICATE-----$/ { if (inblk && !(body in seen)) { seen[body]=1; n++ }; inblk=0; next }
+  inblk { body=body $0 }
+  END { print n+0 }' "$1"
 }
 
 # ---- evaluate compatibility BEFORE touching anything ----
@@ -69,16 +47,33 @@ mkdir -p /opt/certfix
 if is_mounted /usr/share/wrt-engine/fingerprint_list.xml; then
   if grep -q "$FPL_DEV" /usr/share/wrt-engine/fingerprint_list.xml 2>/dev/null \
      && grep -q "$FPL_KIT" /usr/share/wrt-engine/fingerprint_list.xml 2>/dev/null; then
-    FPL_OK=1
-    echo "fingerprint_list: already mounted with the kit roots (md5 $CUR_FPL)"
+    # the boot hook needs the file in /opt/certfix; when it is gone, copy it back from the mount
+    if [ -f /opt/certfix/fingerprint_list.xml ]; then
+      FPL_OK=1
+    elif cp /usr/share/wrt-engine/fingerprint_list.xml /opt/certfix/.fingerprint_list.new \
+       && [ "$(md5of /opt/certfix/.fingerprint_list.new)" = "$CUR_FPL" ] \
+       && mv -f /opt/certfix/.fingerprint_list.new /opt/certfix/fingerprint_list.xml; then
+      chown root:root /opt/certfix/fingerprint_list.xml 2>/dev/null
+      chmod 644 /opt/certfix/fingerprint_list.xml 2>/dev/null
+      FPL_OK=1
+    else
+      rm -f /opt/certfix/.fingerprint_list.new
+      echo "FINGERPRINT LIST FAILED: could not write /opt/certfix/fingerprint_list.xml"
+      FAIL=1
+    fi
+    [ "$FPL_OK" != 1 ] || echo "fingerprint_list: already mounted with the kit roots (md5 $CUR_FPL)"
   else
     echo "FINGERPRINT LIST SKIPPED: /usr/share/wrt-engine/fingerprint_list.xml is bind-mounted with unexpected content (md5 $CUR_FPL)"
   fi
 elif [ "$CUR_FPL" = "$FPL_ORIG_MD5" ] || [ "$CUR_FPL" = "$FPL_PREV_MD5" ] || [ "$CUR_FPL" = "$FPL_NEW_MD5" ]; then
   if [ "$PAY_FPL" = "$FPL_NEW_MD5" ]; then
-    cp -a "$P/certfix/fingerprint_list.xml" /opt/certfix/fingerprint_list.xml
-    FPL_OK=1
-    echo "fingerprint_list: recognized (md5 $CUR_FPL)"
+    if put_file "$P/certfix/fingerprint_list.xml" /opt/certfix/fingerprint_list.xml 644; then
+      FPL_OK=1
+      echo "fingerprint_list: recognized (md5 $CUR_FPL)"
+    else
+      echo "FINGERPRINT LIST FAILED: could not copy it to /opt/certfix"
+      FAIL=1
+    fi
   else
     echo "FINGERPRINT LIST SKIPPED: payload fingerprint_list.xml corrupted (md5 $PAY_FPL)"
   fi
@@ -127,18 +122,26 @@ elif [ -f /usr/share/wrt-engine/fingerprint_list.xml ]; then
   if [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ]; then
     if grep -q "$FPL_DEV" "$TMPF" && grep -q "$FPL_PUB" "$TMPF" \
        && grep -q "$FPL_PRT" "$TMPF" && grep -q "$FPL_KIT" "$TMPF"; then
-      mv -f "$TMPF" /opt/certfix/fingerprint_list.xml
-      chown root:root /opt/certfix/fingerprint_list.xml 2>/dev/null
-      chmod 644 /opt/certfix/fingerprint_list.xml 2>/dev/null
-      FPL_OK=1
-      if [ "$rc" -eq 3 ]; then
+      if ! mv -f "$TMPF" /opt/certfix/fingerprint_list.xml; then
+        rm -f "$TMPF"
+        echo "FINGERPRINT LIST FAILED: could not write /opt/certfix/fingerprint_list.xml"
+        FAIL=1
+      else
+        chown root:root /opt/certfix/fingerprint_list.xml 2>/dev/null
+        chmod 644 /opt/certfix/fingerprint_list.xml 2>/dev/null
+        FPL_OK=1
+      fi
+      if [ "$FPL_OK" != 1 ]; then
+        :
+      elif [ "$rc" -eq 3 ]; then
         echo "fingerprint_list: kit/Tizen Studio roots already present (md5 $CUR_FPL)"
       else
         echo "fingerprint_list: added missing kit/Tizen Studio roots to existing file (old md5 $CUR_FPL, new md5 $(md5of /opt/certfix/fingerprint_list.xml))"
       fi
     else
       rm -f "$TMPF"
-      echo "FINGERPRINT LIST SKIPPED: merged file verification failed"
+      echo "FINGERPRINT LIST FAILED: the merged file is damaged; left unchanged"
+      FAIL=1
     fi
   else
     rm -f "$TMPF"
@@ -149,34 +152,51 @@ else
 fi
 
 # ---- copy certfix payload that belongs to the trust/CA fix (firstscreen is a separate step) ----
-mkdir -p /opt/certfix
-cp -a "$P/certfix/tizen" "$P/certfix/ca" "$P/certfix/ca-certificate.crt" "$P/certfix/newcerts-links.txt" "$P/certfix/remount.txt" /opt/certfix/ 2>/dev/null
-if [ "$FPL_OK" != "1" ]; then rm -f /opt/certfix/fingerprint_list.xml; fi
-# Keep any existing firmware-specific trust roots: add them to our bind directory if they are not in the payload.
-TIZEN_REAL=/usr/share/cert-svc/certs/code-signing/tizen
+# ca.pem is not copied here: the last part of this stage writes it only when it can be mounted
+mkdir -p /opt/certfix/ca
+chmod 755 /opt/certfix/ca 2>/dev/null
 TIZEN_KIT=/opt/certfix/tizen
-if [ -d "$TIZEN_REAL" ] && ! is_mounted "$TIZEN_REAL"; then
+# The folder behind this mount is gone: unmount it, so the firmware roots can be read again below.
+if is_mounted "$TIZEN_REAL" && [ ! -d "$TIZEN_KIT" ]; then
+  unmount_all "$TIZEN_REAL" || {
+    echo "TRUST STORE FAILED: could not unmount the old $TIZEN_REAL"
+    FAIL=1
+  }
+fi
+cp -a "$P/certfix/tizen" /opt/certfix/ 2>/dev/null && cp -a "$P/certfix/ca/newcerts" /opt/certfix/ca/ 2>/dev/null || kit_copy_failed "the kit files"
+for f in ca-certificate.crt newcerts-links.txt remount.txt; do
+  put_file "$P/certfix/$f" "/opt/certfix/$f" 644 2>/dev/null || kit_copy_failed "$f"
+done
+if [ "$FPL_OK" != "1" ]; then
+  rm -f /opt/certfix/fingerprint_list.xml
+  # boot-fix.sh mounts this folder when it exists
+  is_mounted "$TIZEN_REAL" || rm -rf /opt/certfix/tizen
+fi
+# Keep any existing firmware-specific trust roots: add them to our bind directory if they are not in the payload.
+if [ -d "$TIZEN_REAL" ] && [ -d "$TIZEN_KIT" ] && ! is_mounted "$TIZEN_REAL"; then
   for f in "$TIZEN_REAL"/*; do
     [ -f "$f" ] || continue
     b=${f##*/}
     if [ ! -e "$TIZEN_KIT/$b" ]; then
-      cp "$f" "$TIZEN_KIT/$b" 2>/dev/null && chown root:root "$TIZEN_KIT/$b" 2>/dev/null && chmod 644 "$TIZEN_KIT/$b" 2>/dev/null
+      cp "$f" "$TIZEN_KIT/$b" 2>/dev/null || kit_copy_failed "the firmware root $b"
+      chown root:root "$TIZEN_KIT/$b" 2>/dev/null; chmod 644 "$TIZEN_KIT/$b" 2>/dev/null
     fi
   done
 fi
 chsmack -a _ /opt/certfix /opt/certfix/tizen /opt/certfix/ca /opt/certfix/ca/newcerts 2>/dev/null
-chsmack -a _ /opt/certfix/tizen/* /opt/certfix/ca/newcerts/* /opt/certfix/ca/ca.pem /opt/certfix/fingerprint_list.xml 2>/dev/null
+chsmack -a _ /opt/certfix/tizen/* /opt/certfix/ca/newcerts/* /opt/certfix/fingerprint_list.xml 2>/dev/null
 
-BR=/opt/backup/tv-root-kit
-mkdir -p "$BR"
-# only keep a CA bundle backup whose MD5 is the known original; never keep a copy of the updated bundle
-if [ "$(md5of "$BR/ca-certificate.crt.orig")" != "$CA_BUNDLE_ORIG_MD5" ]; then
-  rm -f "$BR/ca-certificate.crt.orig"
-  if [ "$(md5of /opt/share/ca-certificates/ca-certificate.crt)" = "$CA_BUNDLE_ORIG_MD5" ]; then
-    cp /opt/share/ca-certificates/ca-certificate.crt "$BR/ca-certificate.crt.orig"
-  fi
+sync
+BUNDLE_BACKUP_FAILED=0
+if [ "$(md5of "$CA_BUNDLE")" = "$CA_BUNDLE_ORIG_MD5" ] && ! save_backup "$CA_BUNDLE" ca-certificate.crt.orig; then
+  echo "CA BUNDLE FAILED: could not save a valid backup of ca-certificate.crt; left unchanged"
+  BUNDLE_BACKUP_FAILED=1
+  FAIL=1
 fi
-[ -f "$BR/webappservice.db.orig" ] || cp /opt/dbspace/.webappservice.db "$BR/webappservice.db.orig"
+if [ -s /opt/dbspace/.webappservice.db ] && ! save_backup /opt/dbspace/.webappservice.db webappservice.db.orig; then
+  echo "BACKUP FAILED: could not save a valid backup of webappservice.db"
+  FAIL=1
+fi
 
 # ---- CA stores update (add-only: the old roots stay) ----
 # Why: the TV image is old; sites/apps using newer or rotated root CAs fail TLS (HTTPS errors in the
@@ -186,34 +206,79 @@ fi
 #   /opt/etc/ssl/certs/                            CApath dir (+84 symlinks -> /opt/certfix/ca/newcerts)
 #   /usr/share/cert/ca.pem                         web-engine bundle, bind mount (273 -> 335 certs)
 echo "CA update (add-only; old roots stay): OS bundle + CApath (/opt/etc/ssl/certs) + web-engine bundle (/usr/share/cert/ca.pem)"
-BUNDLE=/opt/share/ca-certificates/ca-certificate.crt
+BUNDLE="$CA_BUNDLE"
+TMPM=/opt/share/ca-certificates/.ca-certificate.crt.kitnew
+place_bundle() { # rename the finished $TMPM over the bundle; on failure the bundle stays as it was
+  chown root:root "$TMPM" 2>/dev/null; chmod 644 "$TMPM" 2>/dev/null; chsmack -a _ "$TMPM" 2>/dev/null
+  new="$(md5of "$TMPM")"
+  sync
+  mv -f "$TMPM" "$BUNDLE" && sync && [ "$(md5of "$BUNDLE")" = "$new" ]
+}
 CUR_BUNDLE="$(md5of "$BUNDLE")"
 PAY_BUNDLE="$(md5of $P/certfix/ca-certificate.crt)"
 if [ "$PAY_BUNDLE" = "$CA_BUNDLE_NEW_MD5" ]; then
   if [ "$CUR_BUNDLE" = "$CA_BUNDLE_NEW_MD5" ]; then
     echo "ca-certificate.crt: already the updated bundle"
-  elif [ "$CUR_BUNDLE" = "$CA_BUNDLE_ORIG_MD5" ]; then
-    cp "$P/certfix/ca-certificate.crt" "$BUNDLE"
-    echo "ca-certificate.crt: updated, certs=$(grep -c '^-----BEGIN CERTIFICATE-----' "$BUNDLE")"
+  elif [ "$(ca_state)" = cut-before-kit ]; then
+    echo "CA BUNDLE FAILED: $BUNDLE is not complete; left unchanged. First run the undo with step 6 (Trust store + CA update), then install again."
+    FAIL=1
+  elif [ "$CUR_BUNDLE" = "$CA_BUNDLE_ORIG_MD5" ] || cut_copy "$BUNDLE" "$P/certfix/ca-certificate.crt"; then
+    # a cut kit bundle loses nothing here, because the whole one starts with the same content
+    if [ "$CUR_BUNDLE" != "$CA_BUNDLE_ORIG_MD5" ] && ! valid_backup ca-certificate.crt.orig; then
+      # the kit bundle starts with the original of the tested firmware
+      OLD=/tmp/rkit-ca-orig
+      awk 'NR<=4839' "$P/certfix/ca-certificate.crt" > "$OLD"
+      if ! cut_copy "$OLD" "$BUNDLE"; then
+        # a shorter file can come from other firmware
+        valid_backup ca-certificate.crt.before-kit || echo "NOTE: $BUNDLE was not complete, so the original bundle could not be saved"
+      elif ! save_backup "$OLD" ca-certificate.crt.orig; then
+        echo "CA BUNDLE FAILED: could not save a valid backup of ca-certificate.crt; left unchanged. Run the installer again."
+        BUNDLE_BACKUP_FAILED=1
+        FAIL=1
+      fi
+      rm -f "$OLD"
+    fi
+    if [ "$BUNDLE_BACKUP_FAILED" = 1 ]; then
+      :
+    elif cp "$P/certfix/ca-certificate.crt" "$TMPM" && [ "$(md5of "$TMPM")" = "$CA_BUNDLE_NEW_MD5" ] && place_bundle; then
+      echo "ca-certificate.crt: updated, certs=$(grep -c '^-----BEGIN CERTIFICATE-----' "$BUNDLE")"
+    else
+      rm -f "$TMPM"
+      echo "CA BUNDLE FAILED: could not write $BUNDLE; left unchanged"
+      FAIL=1
+    fi
   elif [ -f "$BUNDLE" ]; then
-    [ -f "$BR/ca-certificate.crt.before-kit" ] || cp "$BUNDLE" "$BR/ca-certificate.crt.before-kit"
-    TMPM=/opt/share/ca-certificates/.ca-certificate.crt.kitnew
     merge_pem "$BUNDLE" "$P/certfix/ca-certificate.crt" "$TMPM"; rc=$?
+    if [ "$rc" -eq 0 ] && ! save_backup "$BUNDLE" ca-certificate.crt.before-kit; then
+      rm -f "$TMPM"
+      rc=5
+    fi
     if [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ]; then
       oldc=$(grep -c '^-----BEGIN CERTIFICATE-----' "$BUNDLE" 2>/dev/null || true)
       newc=$(grep -c '^-----BEGIN CERTIFICATE-----' "$TMPM" 2>/dev/null || true)
-      payc=$(grep -c '^-----BEGIN CERTIFICATE-----' "$P/certfix/ca-certificate.crt" 2>/dev/null || true)
+      payc=$(distinct_certs "$P/certfix/ca-certificate.crt")
       if [ "$rc" -eq 3 ]; then
         rm -f "$TMPM"
         echo "ca-certificate.crt: other firmware, already contains all kit CA certs (md5 $CUR_BUNDLE, certs=$oldc)"
       elif [ "$newc" -ge "$payc" ] && [ "$newc" -ge "$oldc" ]; then
-        mv -f "$TMPM" "$BUNDLE"
-        chown root:root "$BUNDLE" 2>/dev/null; chmod 644 "$BUNDLE" 2>/dev/null; chsmack -a _ "$BUNDLE" 2>/dev/null
-        echo "ca-certificate.crt: merged $((newc - oldc)) missing CA certs into existing bundle (old md5 $CUR_BUNDLE, new md5 $(md5of "$BUNDLE"), certs=$newc)"
+        if place_bundle; then
+          echo "ca-certificate.crt: merged $((newc - oldc)) missing CA certs into existing bundle (old md5 $CUR_BUNDLE, new md5 $(md5of "$BUNDLE"), certs=$newc)"
+        else
+          rm -f "$TMPM"
+          echo "CA BUNDLE FAILED: could not write $BUNDLE; left unchanged"
+          FAIL=1
+        fi
       else
         rm -f "$TMPM"
-        echo "CA BUNDLE SKIPPED: merged bundle verification failed (old=$oldc new=$newc payload=$payc)"
+        echo "CA BUNDLE FAILED: the merged bundle is damaged (old=$oldc new=$newc payload=$payc); left unchanged"
+        FAIL=1
       fi
+    elif [ "$rc" -eq 5 ]; then
+      echo "CA BUNDLE FAILED: could not save a valid backup of ca-certificate.crt; left unchanged. First run the undo with step 6 (Trust store + CA update), then install again."
+      FAIL=1
+    elif [ "$rc" -eq 4 ]; then
+      echo "CA BUNDLE FAILED: could not write the merged bundle; left unchanged"
+      FAIL=1
     else
       rm -f "$TMPM"
       echo "CA BUNDLE SKIPPED: existing bundle is not a valid PEM bundle (md5 $CUR_BUNDLE, merge rc=$rc)"
@@ -230,7 +295,9 @@ if [ -d /opt/etc/ssl/certs ]; then
   while read -r name; do
     [ -z "$name" ] && continue
     link="/opt/etc/ssl/certs/$name"
-    [ -e "$link" ] || { ln -s "/opt/certfix/ca/newcerts/$name.pem" "$link" && n=$((n+1)); }
+    if [ ! -e "$link" ] && [ ! -L "$link" ]; then
+      if ln -s "/opt/certfix/ca/newcerts/$name.pem" "$link"; then n=$((n+1)); else echo "CApath FAILED: could not create $link"; FAIL=1; fi
+    fi
     # Apps can only follow links labelled "_"; label old kit links too, so a rerun repairs them.
     if [ -L "$link" ]; then
       case "$(readlink "$link")" in
@@ -247,45 +314,73 @@ fi
 mount --make-rprivate /opt 2>/dev/null || true
 if [ "$FPL_OK" = "1" ]; then
   bind_once /opt/certfix/tizen /usr/share/cert-svc/certs/code-signing/tizen
+elif is_mounted "$TIZEN_REAL"; then
+  echo "TRUST STORE SKIPPED: fingerprint_list.xml could not be prepared for this firmware - the Tizen roots stay mounted from an earlier run"
 else
   echo "TRUST STORE SKIPPED: fingerprint_list.xml could not be prepared for this firmware - Tizen roots not mounted"
 fi
 CUR_CA_PEM="$(md5of /usr/share/cert/ca.pem)"
 PAY_CA_PEM="$(md5of $P/certfix/ca/ca.pem)"
 if [ "$PAY_CA_PEM" != "$CA_PEM_NEW_MD5" ]; then
+  drop_ca_pem
   echo "CA.PEM SKIPPED: payload ca.pem corrupted (md5 $PAY_CA_PEM)"
 elif [ "$CUR_CA_PEM" = "$CA_PEM_ORIG_MD5" ] || [ "$CUR_CA_PEM" = "$CA_PEM_ORIG2_MD5" ] || [ "$CUR_CA_PEM" = "$CA_PEM_NEW_MD5" ]; then
-  bind_once /opt/certfix/ca/ca.pem /usr/share/cert/ca.pem
-  echo "ca.pem: mounted kit bundle (certs=$(grep -c '^-----BEGIN CERTIFICATE-----' /usr/share/cert/ca.pem 2>/dev/null))"
+  pem_mounted=0; is_mounted /usr/share/cert/ca.pem && pem_mounted=1
+  if { [ "$pem_mounted" = 1 ] && [ -f /opt/certfix/ca/ca.pem ]; } ||
+     { cp "$P/certfix/ca/ca.pem" "$TMPP" && [ "$(md5of "$TMPP")" = "$CA_PEM_NEW_MD5" ] && place_ca_pem; }; then
+    if ! bind_once /opt/certfix/ca/ca.pem /usr/share/cert/ca.pem; then
+      : # bind_once printed the reason
+    elif [ "$pem_mounted" = 1 ] && [ "$CUR_CA_PEM" != "$CA_PEM_NEW_MD5" ]; then
+      echo "CA.PEM SKIPPED: another file is mounted over /usr/share/cert/ca.pem (md5 $CUR_CA_PEM)"
+    else
+      echo "ca.pem: mounted kit bundle (certs=$(grep -c '^-----BEGIN CERTIFICATE-----' /usr/share/cert/ca.pem 2>/dev/null))"
+    fi
+  else
+    rm -f "$TMPP"
+    drop_ca_pem
+    echo "CA.PEM FAILED: could not copy the kit bundle to /opt/certfix/ca; the file in use now stays in use"
+    FAIL=1
+  fi
 elif [ -f /usr/share/cert/ca.pem ]; then
-  TMPP=/opt/certfix/.ca.pem.kitnew
   merge_pem /usr/share/cert/ca.pem "$P/certfix/ca/ca.pem" "$TMPP"; rc=$?
   if [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ]; then
     oldc=$(grep -c '^-----BEGIN CERTIFICATE-----' /usr/share/cert/ca.pem 2>/dev/null || true)
     newc=$(grep -c '^-----BEGIN CERTIFICATE-----' "$TMPP" 2>/dev/null || true)
-    payc=$(grep -c '^-----BEGIN CERTIFICATE-----' "$P/certfix/ca/ca.pem" 2>/dev/null || true)
+    payc=$(distinct_certs "$P/certfix/ca/ca.pem")
     if [ "$newc" -ge "$payc" ] && [ "$newc" -ge "$oldc" ]; then
-      chown root:root "$TMPP" 2>/dev/null; chmod 644 "$TMPP" 2>/dev/null; chsmack -a _ "$TMPP" 2>/dev/null
-      mv -f "$TMPP" /opt/certfix/ca/ca.pem
-      chown root:root /opt/certfix/ca/ca.pem 2>/dev/null; chmod 644 /opt/certfix/ca/ca.pem 2>/dev/null; chsmack -a _ /opt/certfix/ca/ca.pem 2>/dev/null
-      bind_once /opt/certfix/ca/ca.pem /usr/share/cert/ca.pem
-      if [ "$rc" -eq 3 ]; then
+      if ! place_ca_pem; then
+        rm -f "$TMPP"
+        drop_ca_pem
+        echo "CA.PEM FAILED: could not write /opt/certfix/ca/ca.pem; the file in use now stays in use"
+        FAIL=1
+      elif ! bind_once /opt/certfix/ca/ca.pem /usr/share/cert/ca.pem; then
+        : # bind_once printed the reason
+      elif [ "$rc" -eq 3 ]; then
         echo "ca.pem: other firmware, already contains all kit CA certs - existing bundle mounted (md5 $CUR_CA_PEM, certs=$newc)"
       else
         echo "ca.pem: merged $((newc - oldc)) missing CA certs into existing bundle (old md5 $CUR_CA_PEM, new md5 $(md5of /opt/certfix/ca/ca.pem), certs=$newc)"
       fi
     else
       rm -f "$TMPP"
-      echo "CA.PEM SKIPPED: merged bundle verification failed (old=$oldc new=$newc payload=$payc)"
+      drop_ca_pem
+      echo "CA.PEM FAILED: the merged bundle is damaged (old=$oldc new=$newc payload=$payc); the file in use now stays in use"
+      FAIL=1
     fi
+  elif [ "$rc" -eq 4 ]; then
+    drop_ca_pem
+    echo "CA.PEM FAILED: could not write the merged bundle; left unchanged"
+    FAIL=1
   else
     rm -f "$TMPP"
+    drop_ca_pem
     echo "CA.PEM SKIPPED: existing /usr/share/cert/ca.pem is not a valid PEM bundle (md5 $CUR_CA_PEM, merge rc=$rc)"
   fi
 else
+  drop_ca_pem
   echo "CA.PEM SKIPPED: /usr/share/cert/ca.pem missing"
 fi
 if [ "$FPL_OK" = "1" ]; then
   bind_once /opt/certfix/fingerprint_list.xml /usr/share/wrt-engine/fingerprint_list.xml
 else echo "NOTE: fingerprint_list not mounted (skipped)"; fi
 echo "fingerprint flags: pub=$(grep -c FF:28:4A:58 /usr/share/wrt-engine/fingerprint_list.xml 2>/dev/null) partner=$(grep -c 4A:50:B0:B4 /usr/share/wrt-engine/fingerprint_list.xml 2>/dev/null) ca.pem_certs=$(grep -c BEGIN /usr/share/cert/ca.pem)"
+exit $FAIL

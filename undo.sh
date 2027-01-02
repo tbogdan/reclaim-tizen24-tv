@@ -9,7 +9,42 @@ KIT="$(cd "$(dirname "$0")" && pwd)"
 PAYLOAD="$KIT/payload"
 TMP="${TMPDIR:-/tmp}/reclaim-tizen24-tv-undo.$$"
 mkdir -p "$TMP"
-trap 'rm -rf "$TMP"' EXIT
+# Time limits in seconds for sdb calls, so a hung call cannot block the script forever.
+T_SHORT="${RKIT_T_SHORT:-30}"; T_PUSH="${RKIT_T_PUSH:-300}"; T_STAGE="${RKIT_T_STAGE:-900}"
+exec 3>&2
+
+limit() { # $1 seconds, rest: command (uses timeout, else perl, else no limit)
+  local s="$1"; shift
+  if command -v timeout >/dev/null 2>&1; then
+    if timeout --foreground 5 true 2>/dev/null; then timeout --foreground -k 5 "$s" "$@"; else timeout "$s" "$@"; fi
+  elif command -v perl >/dev/null 2>&1; then perl -e 'alarm shift; exec @ARGV' "$s" "$@"
+  else "$@"; fi
+}
+
+sdbt() { # $1 seconds, $2 step name, rest: sdb arguments
+  local s="$1" what="$2" rc=0
+  shift 2
+  limit "$s" "$SDB" "$@" < /dev/null 3>&- || rc=$?
+  case "$rc" in 124|137|142|143) printf '  ! timed out after %s s: %s\n' "$s" "$what" >&3; return 124 ;; esac
+  return "$rc"
+}
+
+# Names of the steps that failed; listed at the end.
+FAILED=""
+failed() { FAILED="$FAILED    - $1"$'\n'; }
+
+# Stop the relay only when this script started it; a relay the user started stays.
+RELAY_PID=""
+cleanup() {
+  local rc=$?
+  if [ -n "$RELAY_PID" ] && kill -0 "$RELAY_PID" 2>/dev/null; then
+    sdbt "$T_SHORT" "sdb disconnect" disconnect 127.0.0.1:26199 >/dev/null 2>&1
+    kill "$RELAY_PID" 2>/dev/null
+  fi
+  rm -rf "$TMP"
+  exit "$rc"
+}
+trap cleanup EXIT
 
 C_R=$'\033[1;31m'; C_G=$'\033[1;32m'; C_Y=$'\033[1;33m'; C_B=$'\033[1;36m'; C_0=$'\033[0m'
 say() { printf '\n%s== %s%s\n' "$C_B" "$*" "$C_0"; }
@@ -105,13 +140,15 @@ AWK
 }
 
 push_tv() {
-  "$SDB" -s "$SERIAL" push "$1" "$2" < /dev/null >/dev/null 2>&1 || { wr "sdb push failed: $1 -> $2"; return 1; }
+  sdbt "$T_PUSH" "push $2" -s "$SERIAL" push "$1" "$2" >/dev/null 2>&1 || { wr "sdb push failed: $1 -> $2"; return 1; }
 }
 
 rk_run() {
-  push_tv "$1" /tmp/rkit-stage.sh || return 1
-  local out rc
-  out="$("$SDB" -s "$SERIAL" shell '0;vd_appinstall a a;awk${IFS}-f${IFS}/tmp/rkit-run.awk' < /dev/null 2>&1 | tr -d '\r')"
+  local out rc name="${1##*/}"
+  # every stage gets the shared backup functions in front; the file keeps the stage's own name
+  mkdir -p "$TMP/joined" && cat "$PAYLOAD/stages/backup-common.sh" "$1" > "$TMP/joined/$name" || { wr "could not prepare stage $name"; return 1; }
+  push_tv "$TMP/joined/$name" /tmp/rkit-stage.sh || return 1
+  out="$(sdbt "$T_STAGE" "stage $name (it may still be running on the TV)" -s "$SERIAL" shell '0;vd_appinstall a a;awk${IFS}-f${IFS}/tmp/rkit-run.awk' 2>&1 | tr -d '\r')"
   printf '%s\n' "$out" | sed -n '/^RKIT_BEGIN$/,/^RKIT_RC=/p'
   rc="$(printf '%s\n' "$out" | sed -n 's/^RKIT_RC=//p' | tail -n 1)"
   [ -n "$rc" ] || return 1
@@ -121,23 +158,23 @@ rk_run() {
 run_stage() { # $1 stage file, $2 description
   local rc
   rk_run "$1"; rc=$?
-  if [ "$rc" -ne 0 ]; then wr "stage '${2:-}' returned rc=$rc"; fi
+  if [ "$rc" -ne 0 ]; then wr "stage '${2:-}' returned rc=$rc"; failed "${2:-$1}"; fi
   return "$rc"
 }
 
 relay_probe() { # true only when a real push over 127.0.0.1:26199 succeeds (detects stale sdb entries)
   printf 'ping\n' > "$TMP/relay-probe.txt"
-  "$SDB" -s 127.0.0.1:26199 push "$TMP/relay-probe.txt" /tmp/rkit-probe.txt < /dev/null >/dev/null 2>&1
+  sdbt "$T_SHORT" "sdb relay probe" -s 127.0.0.1:26199 push "$TMP/relay-probe.txt" /tmp/rkit-probe.txt >/dev/null 2>&1
 }
 try_relay() {
-  "$SDB" devices < /dev/null 2>/dev/null | grep -qE '^127\.0\.0\.1:26199[[:space:]]+device' && relay_probe && return 0
-  "$SDB" disconnect 127.0.0.1:26199 < /dev/null >/dev/null 2>&1 || true
-  "$SDB" connect 127.0.0.1:26199 < /dev/null >/dev/null 2>&1 || true
+  sdbt "$T_SHORT" "sdb devices" devices 2>/dev/null | grep -qE '^127\.0\.0\.1:26199[[:space:]]+device' && relay_probe && return 0
+  sdbt "$T_SHORT" "sdb disconnect" disconnect 127.0.0.1:26199 >/dev/null 2>&1 || true
+  sdbt "$T_SHORT" "sdb connect" connect 127.0.0.1:26199 >/dev/null 2>&1 || true
   sleep 1
-  "$SDB" devices < /dev/null 2>/dev/null | grep -qE '^127\.0\.0\.1:26199[[:space:]]+device' && relay_probe && return 0
+  sdbt "$T_SHORT" "sdb devices" devices 2>/dev/null | grep -qE '^127\.0\.0\.1:26199[[:space:]]+device' && relay_probe && return 0
   sleep 2
-  "$SDB" connect 127.0.0.1:26199 < /dev/null >/dev/null 2>&1 || true
-  "$SDB" devices < /dev/null 2>/dev/null | grep -qE '^127\.0\.0\.1:26199[[:space:]]+device' && relay_probe
+  sdbt "$T_SHORT" "sdb connect" connect 127.0.0.1:26199 >/dev/null 2>&1 || true
+  sdbt "$T_SHORT" "sdb devices" devices 2>/dev/null | grep -qE '^127\.0\.0\.1:26199[[:space:]]+device' && relay_probe
 }
 
 # ================= MAIN =================
@@ -174,7 +211,7 @@ else
 fi
 
 say "Connecting sdb"
-if "$SDB" connect "$TV_IP:26101" < /dev/null 2>&1 | grep -qE "connected to|already connected"; then
+if sdbt "$T_SHORT" "sdb connect" connect "$TV_IP:26101" 2>&1 | grep -qE "connected to|already connected"; then
   SERIAL="$TV_IP:26101"
 fi
 HAS_DEV_IP=0
@@ -196,10 +233,12 @@ if [ -z "$SERIAL" ] && [ -n "$DEV_IP" ]; then
   fi
   if local_ips | grep -qx "$DEV_IP"; then
     HAS_DEV_IP=1
-if [ -z "$SERIAL" ]; then
-  # Also accept a relay the user already started on 127.0.0.1:26199 (e.g. on another machine).
-  if try_relay; then SERIAL="127.0.0.1:26199"; fi
-fi
+    if ! sdbt "$T_SHORT" "sdb devices" devices 2>/dev/null | grep -q "127.0.0.1:26199"; then
+      nohup python3 "$KIT/tools/relay.py" 26199 "$TV_IP" 26101 "$DEV_IP" >"$TMP/relay.log" 2>&1 3>&- &
+      RELAY_PID=$!
+      sleep 1
+    fi
+    if try_relay; then SERIAL="127.0.0.1:26199"; fi
   fi
 fi
 if [ -z "$SERIAL" ]; then
@@ -208,7 +247,7 @@ if [ -z "$SERIAL" ]; then
     wr "Add a static route on the router: destination 192.168.250.0/24 -> gateway = $PC_IP (this computer)."
   else
     wr "The TV expects connections whose source address equals developerIP=${DEV_IP:-<unknown>}."
-    wr "Add the alias / route (README.md section 3) or set Developer Mode -> Host PC IP = $PC_IP and restart the TV."
+    wr "Add the alias / route (README.md section 3) or set Developer Mode -> Host PC IP = $PC_IP, then unplug the TV from the mains and plug it in again."
   fi
   die "Cannot connect via sdb. Check the TV is on and port 26101 is reachable."
 fi
@@ -229,7 +268,7 @@ ask "2) webappservice.db: restore the snapshot from the trust step and clear kit
 ask "3) Kit-installed apps: uninstall StremioK01, Tzn24MedPl and InetSpd001 (their app settings are lost)?" && DO_APPS=1
 ask "4) Debloat: resume save_error_log, stop/remove the debloat watcher (removed bloat apps won't be restored)?" && DO_DEBL=1
 ask "5) Firstscreen popups: restore the original files (the boot popups come back)?" && DO_FS=1
-ask "6) Trust store + CA update: unmount, restore the OS CA bundle, remove added CApath links and /opt/certfix?" && DO_TRUST=1
+ask "6) Trust store + CA update: unmount, restore the OS CA bundle, remove added CApath links and /opt/certfix (kept while the boot hook is installed)?" && DO_TRUST=1
 ask "7) Apps panel: restore the original panel files (the panel bug comes back)?" && DO_PANEL=1
 ask "8) Terms & Conditions: restore the HDC database + vconf from backup (only if the kit created backups)?" && DO_TC=1
 ask "9) Delete kit leftovers /opt/certfix and /opt/backup/tv-root-kit at the end (all backups lost)?" && DO_DEL=1
@@ -240,22 +279,37 @@ if [ "$DO_DB" = 1 ]; then    say "Restore webappservice.db";    run_stage "$PAYL
 if [ "$DO_APPS" = 1 ]; then  say "Uninstall kit apps";          run_stage "$PAYLOAD/stages/24-undo-optional-apps.sh" "apps"; fi
 if [ "$DO_DEBL" = 1 ]; then  say "Resume save_error_log";       run_stage "$PAYLOAD/stages/19-undo-debloat.sh" "debloat"; fi
 if [ "$DO_FS" = 1 ]; then    say "Restore firstscreen files";   run_stage "$PAYLOAD/stages/22-undo-firstscreen.sh" "firstscreen"; fi
+# the kit bundle is the reference that stages 21 and 26 check the CA backup against
+if [ "$DO_TRUST$DO_DEL" != 00 ]; then push_tv "$PAYLOAD/certfix/ca-certificate.crt" /tmp/kit-ca-certificate.crt || true; fi
 if [ "$DO_TRUST" = 1 ]; then say "Remove trust store + CA";     run_stage "$PAYLOAD/stages/21-undo-trust.sh" "trust"; fi
 if [ "$DO_PANEL" = 1 ]; then say "Restore Apps panel files";    run_stage "$PAYLOAD/stages/20-undo-apps-panel.sh" "panel"; fi
 if [ "$DO_TC" = 1 ]; then    say "Restore T&C database + vconf"; run_stage "$PAYLOAD/stages/18-undo-tc.sh" "T&C"; fi
-if [ "$DO_DEL" = 1 ]; then   say "Delete kit leftovers";        run_stage "$PAYLOAD/stages/26-undo-delete-kit.sh" "delete kit"; fi
+if [ "$DO_DEL" = 1 ]; then
+  say "Delete kit leftovers"
+  if [ -n "$FAILED" ]; then # a failed restore still needs the backups
+    wr "Skipped: a restore failed, so the backups in /opt/backup/tv-root-kit were kept. Run the undo again."
+    failed "delete kit"
+  else
+    run_stage "$PAYLOAD/stages/26-undo-delete-kit.sh" "delete kit"
+  fi
+fi
 
 say "Current state (read-only)"
-rk_run "$PAYLOAD/stages/08-verify.sh" || true
+rk_run "$PAYLOAD/stages/08-verify.sh" || failed "verification"
 
 say "Cleanup (TV temp files)"
-rk_run "$PAYLOAD/stages/09-cleanup.sh" || true
+rk_run "$PAYLOAD/stages/09-cleanup.sh" || failed "cleanup (TV temp files)"
 
-say "Done."
+if [ -z "$FAILED" ]; then say "Done."; else say "Finished with errors."; fi
 cat <<'EOT'
   - Restored files come from /opt/backup/tv-root-kit/ (on the TV).
-  - Restart the TV (remote KEY_POWER -> Wake-on-LAN, or power cycle) so services reload the restored files.
+  - Unplug the TV from the mains, wait 10 seconds and plug it in, so services reload the restored files.
+    Standby (KEY_POWER) is not enough.
   - Undoing a fix brings its original TV problem back (T&C screen / Apps panel / boot popups). You
     can re-run install.sh at any time.
 EOT
+if [ -n "$FAILED" ]; then
+  printf '\n%sThese steps failed:%s\n%s' "$C_R" "$C_0" "$FAILED"
+  exit 1
+fi
 exit 0

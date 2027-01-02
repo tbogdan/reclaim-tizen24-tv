@@ -18,8 +18,7 @@ jobs:
       - name: Syntax check (bash -n)
         run: |
           set -e
-          bash -n install.sh undo.sh
-          for f in payload/stages/*.sh payload/certfix/boot-fix.sh payload/certfix/debloat-watch.sh; do
+          for f in install.sh undo.sh tests/run.sh payload/stages/*.sh payload/certfix/boot-fix.sh payload/certfix/debloat-watch.sh; do
             bash -n "$f"
           done
 
@@ -29,3 +28,6 @@ jobs:
         run: |
           shellcheck --shell=bash -S error install.sh undo.sh payload/stages/*.sh payload/certfix/debloat-watch.sh
           shellcheck --shell=sh -S error payload/certfix/boot-fix.sh
+
+      - name: Tests (fake sdb, no TV)
+        run: bash tests/run.sh

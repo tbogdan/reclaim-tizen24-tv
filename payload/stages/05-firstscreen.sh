@@ -1,14 +1,7 @@
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH
-FS_DAO_ORIG_MD5=88060459b8ebd32e6417b1d8075dc197
 FS_DAO_NEW_MD5=30098aaeabb99de824fe395a03c46e73
-FS_DIST_ORIG_MD5=c8e8bf32c50f7056e46f734693c283d5
 FS_DIST_NEW_MD5=565de3edfc624aabfb35a63cc8d6274d
 P=/tmp/kit-payload
-BK=/opt/backup/tv-root-kit
-md5of() { md5sum "$1" 2>/dev/null | cut -d' ' -f1; }
-is_mounted() { awk -v t="$1" '$2==t{f=1} END{exit !f}' /proc/mounts; }
-DAO=/usr/apps/org.volt.firstscreen/bin/src_original/models/DAO.js
-DIST=/usr/apps/org.volt.firstscreen/bin/src_original/distribution.min.js
 
 # Generic, line-based suppression for another firmware: replace a messagePopup.show(...) call that
 # follows the "Unable to connect to the Samsung server" errorMsg assignment with a safe empty
@@ -85,43 +78,64 @@ if [ -n "$fs_pid" ]; then
   echo "firstscreen stopped (was pid $fs_pid); it relaunches with the patched files on next Home"
 fi
 
-save_backup() { # $1 current file, $2 backup file
-  if [ ! -f "$2" ]; then
-    cp "$1" "$2" 2>/dev/null || return 1
-    md5of "$2" > "$2.md5" 2>/dev/null || true
+bind_fs() { [ -e "$2" ] || return 0; is_mounted "$2" || mount --bind "$1" "$2" || { echo "FIRSTSCREEN PATCH FAILED: could not mount $1 over $2"; return 1; }; }
+save_fs() { # $1 live file, $2 backup name; sets why when there is no good backup of $1
+  # a file that is already patched on / is not the original, so it is not saved
+  fs_patched "$1" || save_backup "$1" "$2" replace && return
+  if valid_backup "$2" && cut_live "$1" "$2"; then
+    why="$1 is not complete, but its backup is good (run the undo with step 5 (first screen), then install again)"
+  else
+    why="${why:-could not back up the original files}"
   fi
-  [ -s "$2" ] || return 1
-  return 0
 }
-
 PERSISTED=0
 if mount -o remount,rw / 2>/dev/null; then
-  mkdir -p "$BK"
-  if is_mounted "$DAO"; then umount "$DAO" 2>/dev/null || umount -l "$DAO" 2>/dev/null; fi
-  if is_mounted "$DIST"; then umount "$DIST" 2>/dev/null || umount -l "$DIST" 2>/dev/null; fi
-  sleep 1
-  if [ "$PATCH_KIND" = "known" ]; then
-    if [ "$(md5of "$DAO")" = "$FS_DAO_ORIG_MD5" ]; then save_backup "$DAO" "$BK/firstscreen-DAO.js.orig"; fi
-    if [ "$(md5of "$DIST")" = "$FS_DIST_ORIG_MD5" ]; then save_backup "$DIST" "$BK/firstscreen-distribution.min.js.orig"; fi
+  dao_mounted=0; dist_mounted=0
+  if is_mounted "$DAO"; then dao_mounted=1; fi
+  if is_mounted "$DIST"; then dist_mounted=1; fi
+  why=""
+  if unmount_all "$DAO" && unmount_all "$DIST"; then
+    sleep 1
+    save_fs "$DAO" firstscreen-DAO.js.orig
+    save_fs "$DIST" firstscreen-distribution.min.js.orig
   else
-    save_backup "$DAO" "$BK/firstscreen-DAO.js.orig"
-    save_backup "$DIST" "$BK/firstscreen-distribution.min.js.orig"
+    why="could not unmount the earlier patch (restart the TV, then run the installer again)"
+  fi
+  if [ -n "$why" ]; then
+    mount -o remount,ro / 2>/dev/null
+    # mount the patched files of an earlier run again
+    active=1
+    mount --make-rprivate /opt 2>/dev/null || true
+    if [ "$dao_mounted" = 1 ]; then bind_fs /opt/certfix/firstscreen/DAO.js "$DAO" || active=0; fi
+    if [ "$dist_mounted" = 1 ]; then bind_fs /opt/certfix/firstscreen/distribution.min.js "$DIST" || active=0; fi
+    if [ "$active" = 1 ]; then
+      echo "FIRSTSCREEN PATCH FAILED: $why; left unchanged"
+    else
+      echo "FIRSTSCREEN PATCH FAILED: $why, and the earlier patch is not active now. Run the installer again."
+    fi
+    exit 1
   fi
   # vdfs4 returns "Text file busy" when overwriting a file in place, so write a new file and
   # rename it over the original (atomic swap); keep the original permissions and label.
-  cp "$DAO_SRC" "$DAO.kitnew" && mv "$DAO" "$DAO.kitorig" && mv "$DAO.kitnew" "$DAO"
-  cp "$DIST_SRC" "$DIST.kitnew" && mv "$DIST" "$DIST.kitorig" && mv "$DIST.kitnew" "$DIST"
+  cp "$DAO_SRC" "$DAO.kitnew" && same_file "$DAO_SRC" "$DAO.kitnew" && sync && mv "$DAO" "$DAO.kitorig" && mv "$DAO.kitnew" "$DAO"
+  cp "$DIST_SRC" "$DIST.kitnew" && same_file "$DIST_SRC" "$DIST.kitnew" && sync && mv "$DIST" "$DIST.kitorig" && mv "$DIST.kitnew" "$DIST"
   chmod 777 "$DAO" "$DIST" 2>/dev/null; chown root:root "$DAO" "$DIST" 2>/dev/null
   chsmack -a _ "$DAO" "$DIST" 2>/dev/null
   sync
-  if grep -q 'tv-fix suppressed' "$DAO" 2>/dev/null && grep -q 'tv-fix suppressed' "$DIST" 2>/dev/null; then
+  if same_file "$DAO_SRC" "$DAO" && same_file "$DIST_SRC" "$DIST"; then
     rm -f "$DAO.kitorig" "$DIST.kitorig"
     PERSISTED=1
     echo "firstscreen patched and persisted on / (rootfs); backups in /opt/backup/tv-root-kit/"
   else
-    [ -f "$DAO.kitorig" ] && mv "$DAO.kitorig" "$DAO"
-    [ -f "$DIST.kitorig" ] && mv "$DIST.kitorig" "$DIST"
+    put_back=1
+    if [ -f "$DAO.kitorig" ]; then mv "$DAO.kitorig" "$DAO" || put_back=0; fi
+    if [ -f "$DIST.kitorig" ]; then mv "$DIST.kitorig" "$DIST" || put_back=0; fi
     rm -f "$DAO.kitnew" "$DIST.kitnew"
+    if [ "$put_back" != 1 ]; then
+      mount -o remount,ro / 2>/dev/null
+      echo "FIRSTSCREEN PATCH FAILED: could not put the original files back; backups in /opt/backup/tv-root-kit"
+      exit 1
+    fi
     echo "firstscreen: rootfs write verification failed, falling back to bind mounts"
   fi
   mount -o remount,ro / 2>/dev/null
@@ -132,12 +146,21 @@ fi
 if [ "$PERSISTED" != "1" ]; then
   mount --make-rprivate /opt 2>/dev/null || true
   mkdir -p /opt/certfix/firstscreen
-  cp "$DAO_SRC" /opt/certfix/firstscreen/DAO.js
-  cp "$DIST_SRC" /opt/certfix/firstscreen/distribution.min.js
+  if ! { put_file "$DAO_SRC" /opt/certfix/firstscreen/DAO.js 644 && put_file "$DIST_SRC" /opt/certfix/firstscreen/distribution.min.js 644; }; then
+    # the boot hook mounts these files when they exist, so no partial copy may stay
+    rm -f /opt/certfix/firstscreen/DAO.js /opt/certfix/firstscreen/distribution.min.js
+    echo "FIRSTSCREEN PATCH FAILED: could not copy the patched files to /opt/certfix/firstscreen"
+    exit 1
+  fi
   chsmack -a _ /opt/certfix/firstscreen /opt/certfix/firstscreen/* 2>/dev/null
-  bind_fs() { [ -e "$2" ] || return 0; is_mounted "$2" || mount --bind "$1" "$2"; }
-  bind_fs /opt/certfix/firstscreen/DAO.js "$DAO"
-  bind_fs /opt/certfix/firstscreen/distribution.min.js "$DIST"
+  mounted=1
+  bind_fs /opt/certfix/firstscreen/DAO.js "$DAO" || mounted=0
+  bind_fs /opt/certfix/firstscreen/distribution.min.js "$DIST" || mounted=0
+  if [ "$mounted" = 1 ] && ! { same_file "$DAO_SRC" "$DAO" && same_file "$DIST_SRC" "$DIST"; }; then
+    echo "FIRSTSCREEN PATCH FAILED: the patched files are not active. Restart the TV, then run the installer again."
+    mounted=0
+  fi
 fi
 [ "$PATCH_KIND" = "generic" ] && rm -rf /tmp/kit-firstscreen
+[ "$PERSISTED" = 1 ] || [ "$mounted" = 1 ] || exit 1
 echo "firstscreen patched: kind=$PATCH_KIND persisted=$PERSISTED suppressed=$(grep -c 'tv-fix suppressed' "$DAO" 2>/dev/null) DAO_md5=$(md5of "$DAO") DIST_md5=$(md5of "$DIST")"

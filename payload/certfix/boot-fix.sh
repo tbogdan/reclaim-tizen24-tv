@@ -3,6 +3,14 @@
 LOG=/opt/certfix/boot-fix.log
 PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH
 export PATH
+# kit-trim-begin
+# Keep the log small: above 256 KB keep the last 200 lines. Writing back into the same file keeps
+# its owner, mode and SMACK label. Errors are ignored so the boot hook always runs.
+if [ -f "$LOG" ] && [ "$(wc -c < "$LOG" 2>/dev/null || echo 0)" -gt 262144 ] 2>/dev/null; then
+  tail -n 200 "$LOG" > "$LOG.tmp" 2>/dev/null && cat "$LOG.tmp" > "$LOG" 2>/dev/null
+  rm -f "$LOG.tmp" 2>/dev/null
+fi
+# kit-trim-end
 exec 2>>$LOG
 echo "--- boot-fix $(date) ---" >> $LOG
 
@@ -106,12 +114,19 @@ if [ -x /usr/bin/vconftool ]; then
   AU_BAK=/opt/backup/tv-root-kit/vconf-autoupdate.orig
   AU_CUR="$(/usr/bin/vconftool get "$AU_KEY" 2>/dev/null | head -1)"
   if [ -n "$AU_CUR" ]; then
-    if [ ! -f "$AU_BAK" ]; then
+    # a saved line without its end was cut; replace it only while the value is not the 0 from below
+    AU_SAVE=0
+    if [ ! -f "$AU_BAK" ]; then AU_SAVE=1
+    elif ! IFS= read -r AU_OLD < "$AU_BAK"; then
+      case "$AU_CUR" in *,int,0) : ;; *) AU_SAVE=1 ;; esac
+    fi
+    if [ "$AU_SAVE" = 1 ]; then
       mkdir -p /opt/backup/tv-root-kit
-      printf '%s\n' "$AU_CUR" > "$AU_BAK"
+      # without the saved value the undo step could not restore it, so try again at the next boot
+      { printf '%s\n' "$AU_CUR" > "$AU_BAK.kitnew" && sync && mv -f "$AU_BAK.kitnew" "$AU_BAK" && sync && IFS= read -r AU_OLD < "$AU_BAK" && [ "$AU_OLD" = "$AU_CUR" ]; } || { rm -f "$AU_BAK.kitnew"; echo "$AU_KEY left unchanged: could not save its value" >> $LOG; AU_CUR=; }
     fi
     case "$AU_CUR" in
-      *,int,0) : ;;  # already off
+      *,int,0|"") : ;;  # already off, or the value could not be saved
       *) /usr/bin/vconftool set -t int -f "$AU_KEY" 0 && echo "forced $AU_KEY=0" >> $LOG ;;
     esac
   fi
