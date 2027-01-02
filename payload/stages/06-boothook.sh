@@ -36,10 +36,12 @@ if [ "$cur_pi" != "$PI_NEW_MD5" ]; then
       echo "    (the current file is kept as $old)"
       echo "  to keep the current file, run each of these:"
       if [ -e "$PI_COPY" ]; then
-        echo "    mv $PI_COPY $(free_old "$PI_COPY")"
+        new="$(free_old "$PI_COPY")"
+        echo "    [ ! -e $new ] && mv $PI_COPY $new"
       fi
       if have_backup parseinfo.sh.orig; then
-        echo "    mv /opt/backup/tv-root-kit/parseinfo.sh.orig $(free_old /opt/backup/tv-root-kit/parseinfo.sh.orig)"
+        new="$(free_old /opt/backup/tv-root-kit/parseinfo.sh.orig)"
+        echo "    [ ! -e $new ] && mv /opt/backup/tv-root-kit/parseinfo.sh.orig $new"
       fi
       exit 1
     fi

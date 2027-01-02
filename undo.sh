@@ -206,6 +206,7 @@ API="$(curl -s -m 6 "http://$TV_IP:8001/api/v2/" 2>/dev/null || true)"
 if [ -n "$API" ]; then
   MODEL="$(jget model)"; MODNAME="$(jget modelName)"; DEVMODE="$(jget developerMode)"; DEV_IP="$(jget developerIP)"; CC="$(jget countryCode)"
   ok "TV API reachable: modelName=$MODNAME model=$MODEL country=$CC developerMode=$DEVMODE developerIP=$DEV_IP"
+  case "$DEV_IP" in *[!0-9.]*) wr "the developerIP from the TV has unexpected characters; it is not used"; DEV_IP="" ;; esac
 else
   wr "TV API (http://$TV_IP:8001/api/v2/) did not answer; trying sdb directly"
 fi

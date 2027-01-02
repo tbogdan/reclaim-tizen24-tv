@@ -42,7 +42,9 @@ live_of() { case "$1" in firstscreen-DAO*) echo "$DAO" ;; *) echo "$DIST" ;; esa
 COPIED=1
 for n in $RESTORE; do
   t="$(live_of "$n")"
-  cp "$(backup_path "$n")" "$t.kitnew" && same_as_backup "$n" "$t.kitnew" || COPIED=0
+  # a copy of the live file keeps its permissions; only its content is replaced
+  if [ -e "$t" ]; then cp -p "$t" "$t.kitnew"; else : > "$t.kitnew" && chmod 644 "$t.kitnew"; fi &&
+    cat "$(backup_path "$n")" > "$t.kitnew" && same_as_backup "$n" "$t.kitnew" || COPIED=0
 done
 if [ "$COPIED" = 0 ]; then
   rm -f "$DAO.kitnew" "$DIST.kitnew"
@@ -58,7 +60,7 @@ for n in $RESTORE; do
     { [ ! -e "$t" ] || mv "$t" "$t.undoold"; } && { mv "$t.kitnew" "$t" || { [ ! -e "$t.undoold" ] || mv "$t.undoold" "$t"; }; }
   fi
   rm -f "$t.kitnew"
-  chmod 777 "$t"; chown root:root "$t"; chsmack -a _ "$t" 2>/dev/null
+  chown root:root "$t"; chsmack -a _ "$t" 2>/dev/null
   if same_as_backup "$n" "$t"; then
     rm -f "$t.undoold"
   else

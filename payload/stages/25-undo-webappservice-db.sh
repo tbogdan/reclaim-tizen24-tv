@@ -22,7 +22,7 @@ if [ "$rows" = 0 ] || { [ ! -s "$DB" ] && ! have_backup webappservice.db.orig; }
   exit 0
 fi
 # no valid backup: remove only the rows of the kit apps, in a copy
-if [ -n "$rows" ] && cp -a "$DB" "$DB.kitnew" && sqlite3 "$DB.kitnew" ".timeout 5000" "$CLEAR" && place_db "$DB" && [ "$(was_rows "$DB")" = 0 ]; then
+if [ -n "$rows" ] && cp -a "$DB" "$DB.kitnew" && sqlite3 "$DB.kitnew" ".timeout 5000" "$CLEAR" 2>/dev/null && place_db "$DB" && [ "$(was_rows "$DB")" = 0 ]; then
   echo "webappservice.db: kit app rows cleared (no valid backup to restore)"
   exit 0
 fi

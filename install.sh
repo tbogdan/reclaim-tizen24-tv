@@ -309,6 +309,7 @@ API="$(curl -s -m 6 "http://$TV_IP:8001/api/v2/" || true)"
 ok "TV API reachable"
 MODEL="$(jget model)"; MODNAME="$(jget modelName)"; DEVMODE="$(jget developerMode)"; DEV_IP="$(jget developerIP)"; CC="$(jget countryCode)"
 say "TV: modelName=$MODNAME model=$MODEL country=$CC developerMode=$DEVMODE developerIP=$DEV_IP"
+case "$DEV_IP" in *[!0-9.]*) wr "the developerIP from the TV has unexpected characters; it is not used"; DEV_IP="" ;; esac
 if [ "$MODEL" != "16_HAWKM_FHD" ]; then
   wr "WARNING: untested model/firmware: $MODEL (the kit was tested only on UE32K5502 / 16_HAWKM_FHD / T-HKMFKDEUC-1260.1)."
   wr "Each step verifies the TV's files first (MD5) and skips itself when they differ, so nothing is overwritten blindly."
@@ -343,7 +344,7 @@ fi
 if [ -z "$SERIAL" ]; then
   wr "direct connection failed (TV only accepts connections from Host PC IP = $DEV_IP)"
   if ! command -v python3 >/dev/null 2>&1; then ensure_python3; fi
-  if ! local_ips | grep -qx "$DEV_IP"; then
+  if [ -n "$DEV_IP" ] && ! local_ips | grep -qx "$DEV_IP"; then
     wr "This computer does not have the address $DEV_IP yet (the TV expects it as the source address)."
     if ask "Add $DEV_IP to this computer now? (one-time, uses sudo to add an IP alias; the kit itself does not run as root)"; then
       IFACE="$(default_iface || true)"
@@ -423,6 +424,8 @@ if [ "$DO_TC" = 1 ]; then
   printf 'ISO alpha-2 country code for Terms & Conditions / region [%s]: ' "${CC:-RO}"
   read -r COUNTRY_IN || true
   COUNTRY="${COUNTRY_IN:-${CC:-RO}}"
+  # grep takes each line of a value as its own pattern: refuse anything but two letters first
+  case "$COUNTRY" in [A-Z][A-Z]) ;; *) die "Invalid ISO country code: $COUNTRY" ;; esac
   grep -qxF "$COUNTRY" "$PAYLOAD/iso-codes.txt" || die "Invalid ISO country code: $COUNTRY"
   ok "country: $COUNTRY"
 fi
@@ -436,6 +439,10 @@ if [ "$NEED_PAYLOAD" = 1 ]; then
   COPYFILE_DISABLE=1 tar "${TAR_OPTS[@]}" -czf "$TMP/payload.tgz" -C "$PAYLOAD" . || die "tar payload failed"
   push_tv "$TMP/payload.tgz" /tmp/kit-payload.tgz || die "push payload failed"
   run_stage "$PAYLOAD/stages/01-extract.sh" "payload extract" || die "payload extract failed on the TV; nothing was patched"
+  # the TV runs kit-params.sh as shell code: only plain model names go into it
+  case "$MODEL" in
+    ''|*[!A-Za-z0-9_.-]*) wr "the model name from the TV has unexpected characters; the TV's own value is used"; MODEL="" ;;
+  esac
   printf 'COUNTRY=%s\nMODEL=%s\n' "$COUNTRY" "$MODEL" > "$TMP/kit-params.sh"
   push_tv "$TMP/kit-params.sh" /tmp/kit-params.sh || die "push params failed"
 fi

@@ -72,10 +72,28 @@ for f in install.bat undo.bat; do
   eq "$f: every literal ! is escaped" "$(grep -c 'echo   ! ' "$KIT/$f")" 0
   eq "$f: stage output is printed only by :stage_file" "$(grep -c '^type "%TMP%\\rk_out' "$KIT/$f")" 1
 done
+# values from the TV: no line break, plain numbers and addresses, and no other variable can be set
+for f in install.bat undo.bat; do
+  has "$f: TV values keep only printable ASCII" "$KIT/$f" "ForEach-Object { \$_ -replace '[^ -~]','' }"
+  has "$f: developerMode is digits only" "$KIT/$f" "if (\$m -notmatch '^[0-9]+\z') { \$m='' }"
+  has "$f: developerIP is digits and dots only" "$KIT/$f" "if (\$i -notmatch '^[0-9.]+\z') { \$i='' }"
+  has "$f: only the expected names are set" "$KIT/$f" 'do for %%n in (MODEL MODNAME DEVMODE DEV_IP COUNTRY) do if "%%a"=="%%n" set "%%n=%%b"'
+  eq "$f: no loop sets a name from a file" "$(grep -c 'set "%%a=' "$KIT/$f")" 0
+  eq "$f: free text from the TV is never expanded early" "$(grep -cE '%(MODEL|MODNAME|API_CC|DEF_CC|APPVER)%' "$KIT/$f")" 0
+done
 for p in payload.tgz kit-params.sh; do
   check "install.bat checks the push of $p" awk -v p="$p" 'index($0, "push \"%TMP%\\" p "\""){n=NR} n && NR==n+1 && /^if errorlevel 1/{ok=1} END{exit !ok}' "$KIT/install.bat"
 done
 
+for f in install.bat undo.bat; do
+  eq "$f: every sdb call has a time limit" "$(grep -n '"%SDB%" ' "$KIT/$f" | grep -vE 'if (not )?exist "%SDB%" |if defined SDB_BIN')" ""
+  has "$f: the relay gets the process id of the script" "$KIT/$f" "' -ParentId ' + [int]"
+  for v in T_SHORT T_PUSH T_STAGE; do
+    want="$(sed -n "s/.*$v=\"\${RKIT_$v:-\([0-9]*\)}\".*/\1/p" "$KIT/install.sh")"
+    check "$f: $v is set in install.sh" test -n "$want"
+    has "$f: $v as in install.sh" "$KIT/$f" "set \"$v=$want\""
+  done
+done
 check "undo.bat keeps the backups after a failed restore" awk '/^if exist "%TMP%\\failed.txt" goto :keep_backups/{n=NR} /^call :stage 26-undo-delete-kit/{ok=(n && NR==n+1)} END{exit !ok}' "$KIT/undo.bat"
 
 # ---------- stage scripts, run on this computer with TV paths moved under a temp dir ----------
@@ -147,6 +165,16 @@ run_in "$S"; check "07-debloat fails when the removal fails" test $? -ne 0
 S="$T/app"; mkstage "10-app-StremioK01.sh app-install-common.sh" "$S"
 stub "$S/usr/bin/wrt-installer" 'echo "installation failed"'
 run_in "$S"; check "app install fails when wrt-installer fails" test $? -ne 0
+# the printed remove command: a wrt-installer that refuses to install until the older copy is gone
+stub "$S/usr/bin/wrt-installer" "case \"\$1\" in
+-un) echo \"\$#:\$2\" >> '$S/removed' ;;
+*) if grep -qx 2:StremioK01 '$S/removed' 2>/dev/null; then echo 'installation was successful'; else echo 'installation failed'; fi ;;
+esac"
+run_in "$S"; check "app install: an older copy stops it" test $? -ne 0
+sed -n 's/^HINT 2: .* remove it first: \(.*\)  (its settings are lost), then install again\.$/\1/p' "$S/out" > "$S/commands"
+eq "app install: one remove command" "$(wc -l < "$S/commands" | tr -d ' ')" 1
+sh "$S/commands"; eq "app install: the command removes only this app" "$(cat "$S/removed")" 2:StremioK01
+run_in "$S"; has "app install: works after the command" "$S/out" "webappservice.db registration OK for StremioK01"
 stub "$S/usr/bin/wrt-installer" 'echo "installation was successful"'
 stub "$S/usr/bin/vconftool" 'echo "db/comss/hwduid,string,ABC"'
 for c in chown chsmack cp mkdir; do stub "$S/bin/$c" 'exit 0'; done
@@ -205,6 +233,19 @@ was_db "$S/opt/backup/tv-root-kit/webappservice.db.orig"; echo damaged > "$S/opt
 stub "$S/bin/mv" 'exit 1'
 run_in "$S"; check "25-undo-db fails when the restore fails" test $? -ne 0
 rm "$S/bin/mv"; run_in "$S"; eq "25-undo-db passes" $? 0
+# no valid backup: one message, without the error lines of sqlite3. In "header" a wrong byte makes the
+# database read-only, so the checks pass and only the delete fails
+d="$S/opt/dbspace/.webappservice.db"
+for x in text cut header; do
+  rm -f "$S/opt/backup/tv-root-kit"/*; was_db "$d"; sqlite3 "$d" "insert into widgetinfo values ('StremioK01','StremioK');"
+  case "$x" in
+    text) echo damaged > "$d" ;;
+    cut) head -c $(($(wc -c < "$d") - 1)) "$d" > "$S/cut"; cp "$S/cut" "$d" ;;
+    header) printf '\377' | dd of="$d" bs=1 seek=18 conv=notrunc 2>/dev/null ;;
+  esac
+  run_in "$S"; check "25-undo-db, $x: fails" test $? -ne 0
+  eq "25-undo-db, $x: one message" "$(wc -l < "$S/out" | tr -d ' ')" 1; has "25-undo-db, $x: says so" "$S/out" "WEBAPPSERVICE DB UNDO FAILED"
+done
 
 # 24: a failed uninstall is reported, the other apps are still processed
 S="$T/s24"; mkstage 24-undo-optional-apps.sh "$S"
@@ -490,7 +531,19 @@ check "02 vconf backup: vconf not changed" test ! -e "$S/vconf.log"
 tc_tv 18-undo-tc.sh d4 kit; hdc_db "$B/hdc-data.db.orig"; run_in "$S"; eq "18 passes (database)" $? 0
 FAIL_CP='*data.db.kitnew'; tc_tv 18-undo-tc.sh d5 kit; hdc_db "$B/hdc-data.db.orig"; fails "18 copy" "T&C DB UNDO FAILED"
 same "18 copy: database unchanged" "$S/db.before" "$h"
-FAIL_CP=""; tc_tv 18-undo-tc.sh d6 kit; hdc_db "$B/hdc-data.db.orig"; tc_saved > "$B/vconf-tc.orig"; stub "$S/usr/bin/vconftool" 'exit 1'
+cmd_vconf() { # 18 with damaged saved values: the printed command never replaces an older copy
+  tc_tv 18-undo-tc.sh d8; echo first > "$B/vconf-tc.old"; echo second > "$B/vconf-tc.orig.old"; cp "$B/vconf-tc.old" "$S/1"; cp "$B/vconf-tc.orig.old" "$S/2"
+  echo damaged > "$B/vconf-tc.orig"; cp "$B/vconf-tc.orig" "$S/3"; md5of "$h" > "$B/vconf-tc.orig.md5"
+  fails "18 damaged values" "no usable saved value"; sed -n 's/^.* run this on the TV[^:]*: //p' "$S/out" > "$S/commands"
+  eq "18 damaged values: a command for each value" "$(wc -l < "$S/commands" | tr -d ' ')" 3
+  sh "$S/commands"; same "18 damaged values: kept" "$S/3" "$B/vconf-tc.orig.old.old"; check "18 damaged values: moved" test ! -e "$B/vconf-tc.orig"
+  rm -f "$B/vconf-tc.orig.md5"; run_in "$S"; eq "18 damaged values: then the undo passes" $? 0
+  tc_saved > "$B/vconf-tc.orig"; cp "$B/vconf-tc.orig" "$S/4"; sh "$S/commands" # the same lines after a later install
+  same "18 damaged values: new backup stays" "$S/4" "$B/vconf-tc.orig"; same "18 damaged values: still kept" "$S/3" "$B/vconf-tc.orig.old.old"
+  same "18 damaged values: older copy" "$S/1" "$B/vconf-tc.old"; same "18 damaged values: old copy" "$S/2" "$B/vconf-tc.orig.old"
+}
+FAIL_CP=""; cmd_vconf
+tc_tv 18-undo-tc.sh d6 kit; hdc_db "$B/hdc-data.db.orig"; tc_saved > "$B/vconf-tc.orig"; stub "$S/usr/bin/vconftool" 'exit 1'
 fails "18 vconf" "T&C vconf UNDO FAILED"; has "18 vconf: database restored" "$S/out" "HDC db restored"
 hasnt "18 vconf: no success line" "$S/out" "T&C patched values restored"
 # a newer database with no T&C rows replaces the backup of an older one
@@ -730,10 +783,10 @@ LOG="$T/no-such-dir/x.log" sh -c "set -e; . '$T/trim.sh'; echo alive" > "$T/trim
 has "missing log does not stop the hook" "$T/trim.out" alive
 
 # ---------- backups: the rules that hold for every backup ----------
-# Only backup-common.sh may name the backup folder. Other stages name it only in messages, in the
-# delete command of 26, and for the folder permissions in 09.
+# Only backup-common.sh may name the backup folder. Other stages name it only in messages (free_old only
+# prints a name for them), in the delete command of 26, and for the folder permissions in 09.
 bad="$(grep -nE '/opt/backup|\$\{?BK' "$STAGES"/*.sh | sed "s#^$STAGES/##" | grep -vE '^(backup-common|09-cleanup)\.sh:' |
-  grep -vE '^[^:]*:[0-9]+:[[:space:]]*(#|echo "|(FROM|DELETE)="[^"]*"$)')"
+  grep -vE '^[^:]*:[0-9]+:[[:space:]]*(#|echo "|(FROM|DELETE)="[^"]*"$|new="\$\(free_old "?[^ ;|&]*"?\)"$)')"
 eq "stages use the backup folder only through backup-common.sh" "$bad" ""
 
 # Every write or delete on a live file, a backup or /opt/certfix calls keep_copy, or is in this list with
@@ -845,7 +898,6 @@ orc_after() { # $1 label
 # - 18 with a missing database and no valid backup does not print another way to restore it.
 # - Names in the kit folders that start with ".." or hold a single quote, and files with NUL bytes.
 # - boot-fix.sh creates the backup folder with the umask of the boot.
-# - A printed mv line that is run again after a later stage run can replace the file that it kept before.
 # - Two saved copies of parseinfo.sh that differ: after the cp command, 06 prints the message again with the
 #   copies swapped. The mv lines end it.
 # - The printed cp onto the live parseinfo.sh is not atomic. When it stops, the live file is cut; 06 and 23 find that.
@@ -1432,7 +1484,8 @@ case "$1" in
   devices) relay_up && printf '127.0.0.1:26199\tdevice\tfake\n' ;;
   disconnect) : ;;
   push)
-    if [ "$3" = /tmp/rkit-stage.sh ]; then basename "$2" > "$F/stage"; echo "stage $(basename "$2")" >> "$F/stages"; cp "$2" "$F/pushed.$(basename "$2")"; fi ;;
+    if [ "$3" = /tmp/rkit-stage.sh ]; then basename "$2" > "$F/stage"; echo "stage $(basename "$2")" >> "$F/stages"; cp "$2" "$F/pushed.$(basename "$2")"; fi
+    if [ "$3" = /tmp/kit-params.sh ]; then cp "$2" "$F/params"; fi ;;
   shell)
     st="$(cat "$F/stage")"; rc=0
     if [ -f "$F/sleep.$st" ]; then exec sleep "$(cat "$F/sleep.$st")"; fi
@@ -1452,8 +1505,8 @@ cat > "$FAKE/curl" <<'EOF'
 #!/usr/bin/env bash
 out=""
 while [ $# -gt 0 ]; do [ "$1" = "-o" ] && { out="$2"; shift; }; shift; done
-if [ -n "$out" ]; then echo wgt > "$out"; else
-  echo '{"device":{"model":"16_HAWKM_FHD","modelName":"fake","developerMode":"1","developerIP":"192.0.2.9","countryCode":"RO"}}'
+if [ -n "$out" ]; then echo wgt > "$out"; elif [ -f "$FAKE_DIR/api" ]; then cat "$FAKE_DIR/api"; else
+  echo '{"device":{"model":"'"$(cat "$FAKE_DIR/model" 2>/dev/null || echo 16_HAWKM_FHD)"'","modelName":"fake","developerMode":"1","developerIP":"192.0.2.9","countryCode":"DE"}}'
 fi
 EOF
 cat > "$FAKE/python3" <<EOF
@@ -1494,6 +1547,45 @@ new_tv; installer install.sh $PANEL
 eq "install: all good exits 0" "$RC" 0
 has "install: all good says Done" "$D/out" "== Done."
 has "install: panel stage ran" "$D/stages" "stage 03-panel.sh"
+
+printf 'COUNTRY=\nMODEL=16_HAWKM_FHD\n' > "$D/want"; same "params without T&C: model only" "$D/want" "$D/params"
+
+# the TV runs kit-params.sh as shell code
+new_tv; installer install.sh y n n n n n n n n ""
+eq "country: exits 0" "$RC" 0
+has "country: shows the one of the TV" "$D/out" "TV country code (from /api/v2): DE"
+printf 'COUNTRY=DE\nMODEL=16_HAWKM_FHD\n' > "$D/want"; same "country: default is the one of the TV" "$D/want" "$D/params"
+new_tv; installer install.sh y n n n n n n n n de
+eq "country: lower case refused" "$RC" 1
+has "country: says which" "$D/out" "Invalid ISO country code: de"
+for m in 'X; touch ran' 'X$(touch ran)' 'X`touch ran`' "X' touch ran '" 'X Y'; do
+  new_tv; echo "$m" > "$D/model"; installer install.sh y n y n n n n n n n
+  eq "model $m: exits 0" "$RC" 0
+  printf 'COUNTRY=\nMODEL=\n' > "$D/want"; same "model $m: not in the params" "$D/want" "$D/params"
+  has "model $m: says so" "$D/out" "the model name from the TV has unexpected characters"
+done
+api() { printf '{"device":{"model":"16_HAWKM_FHD","modelName":"fake","developerMode":"1","developerIP":"%s","countryCode":"%s"}}\n' "$1" "$2" > "$D/api"; } # $1 developerIP, $2 countryCode, as JSON text
+for cc in 'RO\ntouch $HOME/RAN-ON-TV' 'touch $HOME/RAN-ON-TV\nRO' 'RO\n'; do
+  new_tv; api 192.0.2.9 "$cc"; installer install.sh y n n n n n n n n ""
+  # $(...) in jget drops a line break at the end, so the last one is a plain RO
+  if [ "$cc" = 'RO\n' ]; then
+    printf 'COUNTRY=RO\nMODEL=16_HAWKM_FHD\n' > "$D/want"; same "country $cc: only the code" "$D/want" "$D/params"
+  else
+    eq "country $cc: refused" "$RC" 1
+    has "country $cc: says so" "$D/out" "Invalid ISO country code"
+    check "country $cc: no params on the TV" test ! -e "$D/params"
+  fi
+done
+for s in install.sh undo.sh; do
+  for ip in '192.0.2.9\nx' '.*' '-h'; do
+    new_tv; rm "$D/direct"; api "$ip" DE; installer $s n n n n n n n n n
+    eq "$s, developerIP $ip: exits 1" "$RC" 1
+    has "$s, developerIP $ip: says so" "$D/out" "the developerIP from the TV has unexpected characters"
+    check "$s, developerIP $ip: no relay started" test ! -e "$D/relay.pid"
+    hasnt "$s, developerIP $ip: no offer to add it" "$D/out" "to this computer now?"
+    [ ! -f "$D/relay.pid" ] || kill "$(cat "$D/relay.pid")" 2>/dev/null
+  done
+done
 
 new_tv; echo 1 > "$D/rc.03-panel.sh"; installer install.sh $PANEL
 eq "install: failed stage exits 1" "$RC" 1
@@ -1740,14 +1832,15 @@ fails_and() { # $1 label, $2 stage, $3 text: the stage fails and changes no file
   local before; before="$(all_sums)"
   ( umask 0000; inv_raw "$2" ); check "$1: $2 fails" test $? -ne 0; has "$1: $2 says so" "$S/out" "$3"; eq "$1: $2 changes nothing" "$(all_sums)" "$before"
 }
-# Each source line that prints a command: stage~command~the block or row that runs it, or "text only" and the reason.
+# Each source line that can print a command: stage~command~the block or row that runs it, "text only" and
+# the reason, or "no command" for a line that only looks like one.
 cat > "$T/printed.ok" <<'EOF'
 03~mv $SRC.kitnew $SRC"~text only: the row w6 does the same rename
 03~mv -f $A.kitorig $A"~text only: needs two renames that fail
 06~[ ! -e $old ] && cp /opt/etc/parseinfo.sh $old && sync && cp $saved /opt/etc/parseinfo.sh"~side_cmd_saved
-06~mv $PI_COPY $(free_old "$PI_COPY")"~side_cmd_pi
-06~mv /opt/backup/tv-root-kit/parseinfo.sh.orig $(free_old /opt/backup/tv-root-kit/parseinfo.sh.orig)"~side_cmd_pi
-18~mv $BK/vconf-tc.orig $BK/vconf-tc.old"~text only: renames saved settings, not an original file
+06~[ ! -e $new ] && mv $PI_COPY $new"~side_cmd_pi
+06~[ ! -e $new ] && mv /opt/backup/tv-root-kit/parseinfo.sh.orig $new"~side_cmd_pi
+18~[ ! -e $new ] && mv $BK/vconf-tc.orig $new"~cmd_vconf
 18~vconftool unset $key"~text only: changes a setting, not a file
 20~mv -f $A.kitorig $A"~text only: needs two renames that fail
 20~${pre}cp $copy $1$fix"~side_cmd_panel
@@ -1757,25 +1850,48 @@ cat > "$T/printed.ok" <<'EOF'
 23~cp $copy /opt/etc/parseinfo.sh$fix"~J8 N13 one whole copy
 26~$DELETE"~deletes
 26~rm -rf '&'/"~stays
-backup-common~mv $BK/$2 $(free_old "$BK/$2")"~side_ca
+backup-common~[ ! -e $k_new ] && mv $BK/$2 $k_new"~side_ca
+app-install-common~/usr/bin/wrt-installer -un $PKG  (~app install: an older copy stops it
+22~Run mount -o remount,rw / on the TV~text only: no read-only / on this computer; side_cmd_fs checks the text
+04~fingerprint_list.xml does not have the expected~no command
+04~ca.pem is not a valid PEM bundle~no command
+06~(the current file is kept as $old)"~no command
+06~to keep the current file, run each of these:"~no command
+09~cleanup: TV temp files removed~no command
+20~$1 is patched, not complete or missing~no command
+21~CApath symlinks removed: $n~no command
+21~To remove the folder, undo the boot hook~no command
+21~To delete them, run these commands on the TV~no command
+21~a step above failed, and the next trust undo needs it~no command
+24~registration delete FAILED: $appid~no command
+24~icon delete FAILED: $appid~no command
+app-install-common~DUID read from TV:~no command
 EOF
-unlisted() { # $1 stage folder: prints each source line that prints a command and has no row, and each row without a line
-  ( cd "$1" && grep -nE '(echo|printf|sed) .*(: |"  +|/  )(\$\{pre\}cp |\$DELETE|\[ ! -e |cp |mv |rm |awk |mkdir |vconftool unset )' ./*.sh ) | sed 's#^\./##' |
+# A command can start with any word, so the text around it counts: a line that says run, remove, delete, use or TV
+# before a colon, indented text, a word after a colon that an option, a path, a variable or && follows, and "run NAME -".
+SAYS='(echo|printf|sed) .*([Rr]un|[Rr]emove|[Dd]elete|[Uu]se|TV)[^:]*: [^"]'
+INDENTED="(echo|printf|sed)( -[a-zA-Z]+)* [^\"']*[\"'](s/[^/]*/)?  +[^ ]"
+WORD='(echo|printf) .*: [a-z0-9_/.]+ (-[a-zA-Z]|/[a-z]|\$[a-zA-Z{]|&& )'
+RUN='(echo|printf) .*[Rr]un [a-z]+ -'
+unlisted() { # $1 stage folder: prints each source line that can print a command and has no row, and each row without a line
+  ( cd "$1" && grep -nE "$SAYS|$INDENTED|$WORD|$RUN" ./*.sh ) | grep -vE '>> *\$LOG' | sed 's#^\./##' |
     awk -v ok="$T/printed.ok" 'BEGIN{while((getline l < ok)>0){n++;split(l,a,"~");s[n]=a[1];x[n]=a[2]}}
       {m=0;for(i=1;i<=n;i++)if((index($0,s[i] "-")==1||index($0,s[i] ".")==1)&&index($0,x[i])){used[i]++;m++}if(m!=1)print}
       END{for(i=1;i<=n;i++)if(used[i]!=1)print "not one line for: " s[i] " " x[i]}'
 }
 eq "every printed command is in the table" "$(unlisted "$STAGES")" ""
 while IFS='~' read -r _ x y; do
-  case "$y" in "text only: "*) ;; *) check "table of printed commands: $y runs $x" grep -qF -e "$y() {" -e "\"$y" "$KIT/tests/run.sh" ;; esac
+  case "$y" in "text only: "*|"no command") ;; *) check "table of printed commands: $y runs $x" grep -qF -e "$y() {" -e "\"$y" "$KIT/tests/run.sh" ;; esac
 done < "$T/printed.ok"
-echo 'echo "  run this on the TV: rm $PI_COPY"' >> "$T/lint/23-undo-boothook.sh"
-unlisted "$T/lint" > "$T/printed.out"; has "the table check finds a new command" "$T/printed.out" 'TV: rm $PI_COPY'
+for x in 'run this on the TV: rm $PI_COPY' 'Run this on the TV, then install again: chmod 755 $PI_COPY' 'To use it, run this: dd if=$PI_COPY of=$PI_LIVE' \
+  '  sync && rm $PI_COPY' '  anytool $PI_COPY' 'NOTE: anytool $PI_COPY' 'NOTE: sync && rm $PI_COPY' 'Run anytool -x $PI_COPY there.'; do
+  cp "$STAGES/23-undo-boothook.sh" "$T/lint/"; echo "echo \"$x\"" >> "$T/lint/23-undo-boothook.sh"
+  unlisted "$T/lint" > "$T/printed.out"; has "the table check finds a new command" "$T/printed.out" "$x"
+done
 printed() { # $1 label, $2 number of commands, $3 pattern of the lines to leave out: run all other commands in the last output
-  grep -E '(: |^ +)(\[ ! -e |cp |mv |rm |awk |mkdir |vconftool unset )' "$S/out" | grep -vE -- "${3:-^$}" > "$S/lines"
-  sed -nE -e 's/^.* on the TV( and install again)?: ((cp|mkdir|awk|mv) .*)$/\2/p' -e 's/^    mv /mv /p' -e 's/^  to use the saved original: //p' "$S/lines" > "$S/commands"
+  grep -E '( on the TV[^:]*|^  to use the saved original): .|^    [^ (]' "$S/out" | grep -vE -- "${3:-^$}" > "$S/commands"
+  sed -E -e 's/^.* on the TV[^:]*: //' -e 's/^  to use the saved original: //' -e 's/^    //' "$S/commands" > "$S/lines"; mv "$S/lines" "$S/commands"
   eq "$1: commands printed" "$(wc -l < "$S/commands" | tr -d ' ')" "$2"
-  eq "$1: no command is left out" "$(wc -l < "$S/lines" | tr -d ' ')" "$2"
   orc_before; ( umask 0000; PATH="$S/bin:$PATH"; export PATH; sh "$S/commands" ); orc_after "$1: after the printed commands"
 }
 kept_cp() { stub "$S/bin/cp" 'case "$*" in *.kept-*) exit 1 ;; esac; exec /bin/cp "$@"'; }
@@ -1829,7 +1945,9 @@ side_cmd_pi() {
   for x in first second; do
     [ $x = first ] || cp "$c/D" "$live"
     fails_and "$w, $x time" 06 "BOOT HOOK FAILED"; printed "$w, $x time" 2 'use the saved original'; then_pass "$w, $x time" 06
+    [ $x = second ] || cp "$S/commands" "$c/first"
   done
+  y="$(all_sums)"; sh "$c/first"; eq "$w: the first lines again change nothing" "$(all_sums)" "$y"
   then_pass "$w" 23 21; same "$w: 23 restores" "$c/D" "$live"
   same "$w: oldest copy" "$c/B" "$copy.old"; same "$w: older copy" "$c/C" "$copy.old.old"
   for x in old old.old; do has "$w: 21 names .$x" "$S/out" "  rm $copy.$x"; done
@@ -1856,7 +1974,7 @@ side_cmd_saved() { # the command of 06 that puts the saved original over a parse
   stopped() { # 06 stops; old = the name that the message gives for the current file
     fails_and "$w" 06 "BOOT HOOK FAILED"; old="$(sed -n 's/^    (the current file is kept as \(.*\))$/\1/p' "$S/out")"; check "$w: names the kept file" test -n "$old"
   }
-  use() { printed "$w: $1" 1 '^    mv '; } # the first choice of the message
+  use() { printed "$w: $1" 1 '^    \[ '; } # the first choice of the message
   keep() { printed "$w: $1" "$m" 'use the saved original'; } # the other choice, $m commands
   for x in "C B none" "C B B" "B B-5 none" "C none A" "B-5 Bn none"; do
     read -r y z v <<< "$x"; w="C7 live $y, backup $z, copy $v"; saved_tv "$y" "$z" "$v"; stopped
@@ -1881,6 +1999,18 @@ side_cmd_saved() { # the command of 06 that puts the saved original over a parse
   y="$(all_sums)"; use "same line again"; eq "$w: the same line changes nothing" "$(all_sums)" "$y"
   stopped; check "$w: another name" test "$old" != "$n"; use "new line"; same "$w: saved original" "$c/B" "$live"; same "$w: kept file" "$c/C" "$old"
   then_pass "$w" 06 23 21; deletes "$w"
+  # the second cp stops: the live file is cut or empty, the current file is already kept
+  for k in 06 23; do for x in 5 0; do
+    w="C10 the saved original is copied only in part ($x bytes), then $k"; saved_tv C B none; stopped; n="$old"
+    stub "$S/bin/cp" "for last; do :; done
+if [ \"\$last\" = '$live' ]; then head -c $x \"\$1\" > \"\$last\"; exit 1; fi
+exec /bin/cp \"\$@\""
+    use "second cp fails"; rm "$S/bin/cp"; eq "$w: cut live file" "$(wc -c < "$live" | tr -d ' ')" "$x"; same "$w: kept file" "$c/C" "$n"
+    y="$(all_sums)"; use "same line again"; eq "$w: the same line changes nothing" "$(all_sums)" "$y"
+    if [ "$k$x" = 065 ]; then stopped; check "$w: another name" test "$old" != "$n"; use "new line"; same "$w: saved original" "$c/B" "$live"; then_pass "$w" 06
+    elif [ "$k" = 06 ]; then y="$(all_sums)"; then_run "$w" 06; has "$w: 06 names the undo" "$S/out" "missing or empty. Run the undo"; eq "$w: 06 changes nothing" "$(all_sums)" "$y"; fi
+    then_pass "$w" 23; same "$w: 23 restores" "$c/B" "$live"; same "$w: kept file stays" "$c/C" "$n"; then_pass "$w" 21; deletes "$w"
+  done; done
 }
 side_cmd_fs() {
   orc_steps cmd-fs 05-firstscreen.sh 22-undo-firstscreen.sh 26-undo-delete-kit.sh; orc_fs_files; m="$S/usr/apps/org.volt.firstscreen/bin/src_original"
@@ -1889,6 +2019,14 @@ side_cmd_fs() {
     for x in rw ro; do has "$w: remount $x" "$S/out" "mount -o remount,$x /"; done
     cp "$c/B" "$m/models/DAO.js"; cp "$c/B" "$m/distribution.min.js"; then_pass "$w, originals back" 22 26; gone "$w"
   done
+  # 05 and 22 keep the permissions of the two files; a missing file comes back readable for all
+  L=B K=none; w="firstscreen permissions"; orc_tv; orc_fs_tv; chmod 640 "$m/models/DAO.js"; chmod 755 "$m/distribution.min.js"
+  for x in 05 22; do
+    then_pass "$w" $x; [ $x = 22 ] || has "$w: 05 writes to /" "$S/out" "persisted on /"
+    mode "$w: DAO.js after $x" "$m/models/DAO.js" -rw-r-----; mode "$w: distribution.min.js after $x" "$m/distribution.min.js" -rwxr-xr-x
+  done
+  for x in DAO.js distribution.min.js; do same "$w: 22 restores $x" "$c/B" "$(find "$m" -name "$x")"; done
+  then_pass "$w" 05; rm "$m/models/DAO.js"; then_pass "$w, missing file" 22; same "$w: the missing file is back" "$c/B" "$m/models/DAO.js"; mode "$w: missing file" "$m/models/DAO.js" -rw-r--r--
 }
 side_cmd_panel() {
   orc_steps cmd-panel 03-panel.sh 20-undo-apps-panel.sh 26-undo-delete-kit.sh; orc_panel_files; src="$S/opt/down/panels/apps/src"
@@ -1947,7 +2085,8 @@ side_ca() {
     L=merged K=none; w="D6 merged bundle, original as .${x%-*}"; orc_chain "$w" old_tv 26; stays "$w" "$B/$W.$x"
   done
   L=B K=Cn; w="C4 backup of another bundle, and an old one"; orc_tv; orc_ca_tv; md5of "$c/B" > "$B/$W.md5"; cp "$c/own+kit" "$B/$W.old"; refused_04 "$w" "was not replaced"
-  printed "$w" 1; same "$w: the command uses a free name" "$c/C" "$B/$W.old.old"; then_pass "$w" 04 21; same "$w: 21 restores" "$c/B" "$b"; deletes "$w"
+  printed "$w" 1; same "$w: the command uses a free name" "$c/C" "$B/$W.old.old"; then_pass "$w" 04
+  y="$(all_sums)"; sh "$S/commands"; eq "$w: the same line again changes nothing" "$(all_sums)" "$y"; then_pass "$w" 21; same "$w: 21 restores" "$c/B" "$b"; deletes "$w"
 }
 side_rows="side_num_pi side_num_fs side_num_panel side_cmd_pi side_cmd_saved side_cmd_fs side_cmd_panel side_ca_fw side_ca"
 for n in $side_rows; do side "$n"; done
@@ -1983,9 +2122,10 @@ n5_tv() { orc_pi_tv; cp "$c/C" "$copy.old"; }
 L=B K=none X=none; orc_chain "N5 an old copy" n5_tv 21; same "N5: 21 keeps it" "$c/C" "$copy.old"; inv_raw 26; stays "N5" "$copy.old"
 n7_tv() {
   orc_pi_tv; was_db "$S/opt/dbspace/.webappservice.db"; cp "$S/opt/dbspace/.webappservice.db" "$B/webappservice.db.orig.old"; sqlite3 "$B/webappservice.db.orig.old" "create table own (x);"
-  for i in vconf-tc.old vconf-tc.orig.old vconf-autoupdate.orig.kitnew .parseinfo.sh.orig.kitnew parseinfo.sh.orig.sum; do echo x > "$B/$i"; done; cp "$c/B-1" "$B/parseinfo.sh.orig.old"
+  for i in vconf-tc.old vconf-tc.orig.old vconf-tc.orig.old.old vconf-autoupdate.orig.kitnew .parseinfo.sh.orig.kitnew parseinfo.sh.orig.sum; do echo x > "$B/$i"; done; cp "$c/B-1" "$B/parseinfo.sh.orig.old"
 }
 L=B K=B X=B; orc_chain "N7 temp files and old settings" n7_tv 26; gone "N7"
+n8_tv() { orc_pi_tv; echo x > "$B/vconf-tc.mine.old"; }; orc_chain "N8 a file with another name" n8_tv 26; stays "N8 other name" "$B/vconf-tc.mine.old"
 for x in old kept-1; do
   n8_tv() { orc_pi_tv; cp "$c/C" "$B/parseinfo.sh.orig.$x"; }
   orc_chain "N8 another original as .$x" n8_tv 26; stays "N8 .$x" "$B/parseinfo.sh.orig.$x"

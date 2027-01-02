@@ -160,8 +160,9 @@ The fallbacks are documented below:
    address. If the alias is missing when the relay is needed, the installer offers to add it for you
    (one `sudo` / Administrator command) — the only step that ever needs elevated rights on the computer.
 
-   A relay started by the installer stops when the installer ends. For a shell on the TV afterwards,
-   start it by hand and connect (on Windows use `tools\relay.ps1`, see the file for its parameters):
+   A relay started by the installer stops when the installer ends (on Windows also when its window is
+   closed). For a shell on the TV afterwards, start it by hand and connect (on Windows use
+   `tools\relay.ps1`, see the file for its parameters):
 
    ```sh
    python3 tools/relay.py 26199 <TV_IP> 26101 192.168.250.6   # leave it running
@@ -391,6 +392,10 @@ Examples:
   `install.bat`). The chosen code is used for the Terms & Conditions rows (`countryCode`) and for
   `db/comss/countrycode`. The TV firmware does not store a single "available countries" file; the
   alpha-2 codes are the ones its vconf accepts.
+- **Every `sdb` call has a time limit**, so a TV that stops answering does not block the installers: 30 s
+  for short calls, 300 s for a push and 900 s for a stage. Change them with the environment variables
+  `RKIT_T_SHORT`, `RKIT_T_PUSH` and `RKIT_T_STAGE` (seconds). A stage that reaches its limit is a failed
+  step; it may still be running on the TV.
 - **Terms & Conditions are only added when they are missing.** If `table_home_data_disclaimer_info`
   already has rows, the installer prints them and does **not** modify the database.
 - **DUID is read from the TV** (`vconftool get db/comss/hwduid`) when an app is registered in
@@ -491,7 +496,8 @@ shell access.
 - `/usr/share/cert-svc/certs/code-signing/tizen/` and `/usr/share/wrt-engine/fingerprint_list.xml`
   (bind mounts; the old certificates are kept)
 - `/usr/apps/org.volt.firstscreen/bin/src_original/{models/DAO.js,distribution.min.js}`: patched in
-  place on the root filesystem with popups suppressed (originals in `/opt/backup/tv-root-kit/`);
+  place on the root filesystem with popups suppressed, with the file permissions they had (originals in
+  `/opt/backup/tv-root-kit/`);
   `/opt/certfix/firstscreen/` holds the copies used if the fallback bind-mount path is needed
 - `/opt/etc/parseinfo.sh`: replaced by an `awk` wrapper; original saved in
   `/opt/backup/tv-root-kit/parseinfo.sh.orig`
@@ -534,7 +540,7 @@ a kit-changed file without a valid backup is a failed step, and nothing is delet
 | 4. Debloat / watcher | Stops any running debloat watcher and removes `/opt/certfix/debloat-watch.sh`; sends `SIGCONT` so `save_error_log` runs again (only until the next boot if the boot hook is still installed). Removed bloat apps won't be restored. | `19-undo-debloat.sh` |
 | 5. Firstscreen popups | Unmounts bind mounts and restores the original `DAO.js` and `distribution.min.js` on the root filesystem from backups validated by the known original MD5 or the recorded `.md5` files (remount rw, rename swap, remount ro). A file that the kit did not change, for example from a newer firmware, is left as it is. The boot popups come back. | `22-undo-firstscreen.sh` |
 | 6. Trust + CA | Unmounts the trust/CA bind mounts (originals reappear), restores `/opt/share/ca-certificates/ca-certificate.crt` from `.orig` when it matches the known original MD5 or from `.before-kit` when the merge path created it (also when the bundle is missing or cut; another bundle that the kit did not change is left as it is), removes the CApath symlinks that point into `/opt/certfix/ca/newcerts`, removes `/opt/certfix` (kept if firstscreen is still bind-mounted; if the boot hook is still installed, only the trust files are removed, because the hook needs the folder at every boot; also kept if `parseinfo-orig.sh` or an older copy of it (`parseinfo-orig.sh.old`, `.old.old` and so on) in it is a copy that no other file holds, and the step prints the command that deletes the copy). | `21-undo-trust.sh` |
-| 7. Apps panel | Restores the original `app.js` / `distribution.min.js` from `/usr/apps/org.volt.apps/src_original` when those factory files exist and are not patched; they replace any other panel files, also ones that the kit did not change. Without them it uses `/opt/backup/tv-root-kit/panel-*.orig` (validated against `.md5`) and leaves a file that the kit did not change as it is. | `20-undo-apps-panel.sh` |
+| 7. Apps panel | Restores the original `app.js` / `distribution.min.js` from `/usr/apps/org.volt.apps/src_original` when those factory files exist and are not patched; they replace any other panel files, also ones that the kit did not change. Without them it uses `/opt/backup/tv-root-kit/panel-*.orig` (validated against `.md5`) and leaves a file that the kit did not change as it is. Without a panel backup it skips the stage when the panel files have no kit change, and fails without changing anything when they have one. | `20-undo-apps-panel.sh` |
 | 8. Terms & Conditions | Restores the HDC database from `hdc-data.db.orig` (only when the database holds the 5 kit-inserted rows, or is missing or damaged; copies the data through a temp file and renames it over `data.db` so it also works while the HDC service keeps a shared SQLite lock). A database that cannot be read, for example because of an exclusive lock, is left as it is, and the step fails; restart the TV and run the undo again. Without a valid backup it deletes the 5 kit rows instead. It also writes the previous vconf values from `vconf-tc.orig` back (`vconftool set -f`). Backups exist only if the kit's T&C step created them. Power cycle the TV from the mains so the running service reopens the restored DB. | `18-undo-tc.sh` |
 | 9. Delete kit leftovers | Removes `/opt/certfix` and `/opt/backup/tv-root-kit` — **all** backups are lost. Refuses while the boot hook, trust mounts or firstscreen mounts are still active, while `parseinfo.sh` is missing or empty, or while a backup is still needed: it is deleted only when a comparison shows that the file on the TV is whole and has no kit change. A file in these folders that can be the only copy of its content, such as a kept copy (`NAME.kept-<md5>`), also stops it; the step prints the command that deletes the file. It is skipped when an earlier restore in the same run failed. | `26-undo-delete-kit.sh` |
 
@@ -614,6 +620,7 @@ undo.sh                        undo / restore (macOS / Linux)
 undo.bat                       undo / restore (Windows 11 tested)
 tools/relay.py                 TCP relay used by install.sh (source = Host PC IP)
 tools/relay.ps1                same relay for Windows
+tools/sdb-limit.ps1            runs sdb with a time limit, used by install.bat and undo.bat
 tools/sign-wgt.py              WGT signer (SHA-256, pure Python; used for the optional apps)
 tests/                         run.sh (macOS / Linux) and win/run.ps1 (Windows): checks without a TV
 payload/certfix/               copied to /opt/certfix (tizen/ incl. the kit roots, ca/, firstscreen/

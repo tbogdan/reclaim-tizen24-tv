@@ -49,10 +49,11 @@ else
   # without a checksum, each whole line is used; with a wrong checksum, none
   USABLE=1; VFAIL=0
   saved_sum vconf-tc.orig >/dev/null && ! valid_backup vconf-tc.orig && USABLE=0
+  new="$(free_old "$BK/vconf-tc.orig")"
   for key in $VCONF_TC_KEYS; do
     cur="$(getv "$key")"
     if [ "$USABLE" = 0 ] || ! old="$(saved_vconf vconf-tc.orig "$key")"; then
-      echo "NOTE: no usable saved value for $key (now: ${cur:-not set}). Set it by hand, then run this on the TV and run the undo again: mv $BK/vconf-tc.orig $BK/vconf-tc.old"
+      echo "NOTE: no usable saved value for $key (now: ${cur:-not set}). Set it by hand, then run this on the TV and run the undo again: [ ! -e $new ] && mv $BK/vconf-tc.orig $new"
       VFAIL=1
     elif [ -z "$old" ]; then
       case "$cur" in

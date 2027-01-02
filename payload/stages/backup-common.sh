@@ -365,7 +365,10 @@ backup_left() {
     k_n="${k_p##*/}"
     case "$k_n" in
       .*.kitnew) k_n="${k_n#.}"; k_n="${k_n%.kitnew}"; k_n="${k_n%.kept-*}" ;;
-      vconf-autoupdate.orig.kitnew|vconf-tc.old|vconf-tc.orig.old) continue ;;
+      vconf-autoupdate.orig.kitnew) continue ;;
+      vconf-tc*.old) # names that free_old gives, and the name that older kits printed
+        k_b="$k_n"; while [ "$k_b" != "${k_b%.old}" ]; do k_b="${k_b%.old}"; done
+        case "$k_b" in vconf-tc|vconf-tc.orig) continue ;; esac ;;
     esac
     k_n="${k_n%.sum}"
     case "${k_n%.md5}" in
@@ -440,7 +443,8 @@ save_backup() {
   check_copy "$2" "$1" good || return 1
   cut_live "$1" "$2" && return 1
   if have_backup "$2" && ! same_as_backup "$2" "$1" && ! live_is_original "$1" "$2"; then
-    echo "NOTE: the backup $BK/$2 does not match this TV's current file or is damaged. The current file may already be changed by the kit, so the backup was not replaced. To save the current file instead, run this on the TV and install again: mv $BK/$2 $(free_old "$BK/$2")"
+    k_new="$(free_old "$BK/$2")" # without the check, the same line run again later could replace the file that it kept
+    echo "NOTE: the backup $BK/$2 does not match this TV's current file or is damaged. The current file may already be changed by the kit, so the backup was not replaced. To save the current file instead, run this on the TV and install again: [ ! -e $k_new ] && mv $BK/$2 $k_new"
     return 1
   fi
   keep_copy "$BK/$2" "$2" "$1" || return 1

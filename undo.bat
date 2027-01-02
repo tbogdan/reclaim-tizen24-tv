@@ -17,6 +17,13 @@ set "SERIAL="
 set "DEV_IP="
 set "PY="
 set "RELAY_PID="
+rem time limits in seconds for one sdb call: short calls, pushes, stages (same as install.sh)
+set "T_SHORT=30"
+set "T_PUSH=300"
+set "T_STAGE=900"
+if defined RKIT_T_SHORT set "T_SHORT=%RKIT_T_SHORT%"
+if defined RKIT_T_PUSH set "T_PUSH=%RKIT_T_PUSH%"
+if defined RKIT_T_STAGE set "T_STAGE=%RKIT_T_STAGE%"
 if exist "%TMP%\failed.txt" del /q "%TMP%\failed.txt"
 
 echo ==============================================================
@@ -73,17 +80,19 @@ if not defined TV_IP set "TV_IP=192.168.1.100"
 echo   OK computer IP: %PC_IP% ; TV IP: %TV_IP%
 
 rem ---------- TV API (optional info) ----------
+rem the TV is not trusted: one line of plain text per value, digits (and dots) for developerMode and developerIP
 echo.
 echo == Checking TV at http://%TV_IP%:8001/api/v2/
 if exist "%TMP%\api.txt" del /q "%TMP%\api.txt"
 where curl.exe >nul 2>&1
 if not errorlevel 1 (
-  powershell -NoProfile -Command "try { $d=(Invoke-RestMethod -UseBasicParsing -TimeoutSec 6 'http://%TV_IP%:8001/api/v2/').device; Write-Output ('MODEL='+$d.model); Write-Output ('MODNAME='+$d.modelName); Write-Output ('DEVMODE='+$d.developerMode); Write-Output ('DEV_IP='+$d.developerIP); Write-Output ('COUNTRY='+$d.countryCode) } catch { }" < nul > "%TMP%\api.txt" 2>nul
+  powershell -NoProfile -Command "try { $d=(Invoke-RestMethod -UseBasicParsing -TimeoutSec 6 'http://%TV_IP%:8001/api/v2/').device; $m=[string]$d.developerMode; if ($m -notmatch '^[0-9]+\z') { $m='' }; $i=[string]$d.developerIP; if ($i -notmatch '^[0-9.]+\z') { $i='' }; ('MODEL='+$d.model),('MODNAME='+$d.modelName),('DEVMODE='+$m),('DEV_IP='+$i),('COUNTRY='+$d.countryCode) | ForEach-Object { $_ -replace '[^ -~]','' } } catch { }" < nul > "%TMP%\api.txt" 2>nul
 )
-for /f "usebackq tokens=1,* delims==" %%a in ("%TMP%\api.txt") do set "%%a=%%b"
+for /f "usebackq tokens=1,* delims==" %%a in ("%TMP%\api.txt") do for %%n in (MODEL MODNAME DEVMODE DEV_IP COUNTRY) do if "%%a"=="%%n" set "%%n=%%b"
 if defined MODEL (
   echo   OK TV API reachable
-  echo   TV: modelName=%MODNAME% model=%MODEL% country=%COUNTRY% developerMode=%DEVMODE% developerIP=%DEV_IP%
+  echo   TV: modelName=!MODNAME! model=!MODEL! country=!COUNTRY! developerMode=!DEVMODE! developerIP=!DEV_IP!
+  if not defined DEV_IP echo   ^^! the TV sent no usable developerIP
 ) else (
   echo   ^^! TV API did not answer - trying sdb directly
 )
@@ -91,7 +100,8 @@ if defined MODEL (
 rem ---------- sdb connection ----------
 echo.
 echo == Connecting sdb
-"%SDB%" connect %TV_IP%:26101 > "%TMP%\conn.txt" 2>&1
+call :sdb "%TMP%\conn.txt" %T_SHORT% "sdb connect" connect %TV_IP%:26101
+if "!SDB_RC!"=="124" >> "%TMP%\conn.txt" echo failed: time limit
 findstr /i /c:"failed" "%TMP%\conn.txt" >nul
 if errorlevel 1 set "SERIAL=%TV_IP%:26101"
 if not defined SERIAL (
@@ -127,7 +137,7 @@ if not exist "%PAYLOAD%\rkit-run.awk" (
   echo [ERROR] payload\rkit-run.awk missing
   goto :fail
 )
-"%SDB%" -s %SERIAL% push "%PAYLOAD%\rkit-run.awk" /tmp/rkit-run.awk < nul >nul 2>&1
+call :sdb nul %T_PUSH% "push /tmp/rkit-run.awk" -s %SERIAL% push "%PAYLOAD%\rkit-run.awk" /tmp/rkit-run.awk
 call :stage 00-id.sh
 findstr /c:"uid=0(root)" "%TMP%\rk_out.txt" >nul
 if errorlevel 1 (
@@ -197,7 +207,7 @@ rem the kit bundle is the reference that stages 21 and 26 check the CA backup ag
 if defined DO_DEL goto :push_ca
 if not defined DO_TRUST goto :skip_trust
 :push_ca
-"%SDB%" -s %SERIAL% push "%PAYLOAD%\certfix\ca-certificate.crt" /tmp/kit-ca-certificate.crt < nul >nul 2>&1
+call :sdb nul %T_PUSH% "push /tmp/kit-ca-certificate.crt" -s %SERIAL% push "%PAYLOAD%\certfix\ca-certificate.crt" /tmp/kit-ca-certificate.crt
 if not defined DO_TRUST goto :skip_trust
 echo.
 echo == Remove trust store + CA
@@ -257,17 +267,19 @@ exit /b 1
 :try_relay
 rem returns errorlevel 0 only when a real push over 127.0.0.1:26199 succeeds (detects stale entries)
 > "%TMP%\relay-probe.txt" echo ping
-"%SDB%" devices 2>nul | findstr /r /c:"^127\.0\.0\.1:26199.*device" >nul
+call :sdb "%TMP%\devices.txt" %T_SHORT% "sdb devices" devices
+findstr /r /c:"^127\.0\.0\.1:26199.*device" "%TMP%\devices.txt" >nul
 if not errorlevel 1 (
-  "%SDB%" -s 127.0.0.1:26199 push "%TMP%\relay-probe.txt" /tmp/rkit-probe.txt < nul >nul 2>&1
+  call :sdb nul %T_SHORT% "sdb relay probe" -s 127.0.0.1:26199 push "%TMP%\relay-probe.txt" /tmp/rkit-probe.txt
   if not errorlevel 1 exit /b 0
 )
-"%SDB%" disconnect 127.0.0.1:26199 >nul 2>&1
-"%SDB%" connect 127.0.0.1:26199 >nul 2>&1
+call :sdb nul %T_SHORT% "sdb disconnect" disconnect 127.0.0.1:26199
+call :sdb nul %T_SHORT% "sdb connect" connect 127.0.0.1:26199
 ping -n 2 127.0.0.1 >nul
-"%SDB%" devices 2>nul | findstr /r /c:"^127\.0\.0\.1:26199.*device" >nul
+call :sdb "%TMP%\devices.txt" %T_SHORT% "sdb devices" devices
+findstr /r /c:"^127\.0\.0\.1:26199.*device" "%TMP%\devices.txt" >nul
 if not errorlevel 1 (
-  "%SDB%" -s 127.0.0.1:26199 push "%TMP%\relay-probe.txt" /tmp/rkit-probe.txt < nul >nul 2>&1
+  call :sdb nul %T_SHORT% "sdb relay probe" -s 127.0.0.1:26199 push "%TMP%\relay-probe.txt" /tmp/rkit-probe.txt
   if not errorlevel 1 exit /b 0
 )
 exit /b 1
@@ -289,12 +301,12 @@ type "%STAGES%\backup-common.sh" > "%TMP%\joined\%~nx1"
 if errorlevel 1 goto :stage_noprep
 type "%~1" >> "%TMP%\joined\%~nx1"
 if errorlevel 1 goto :stage_noprep
-"%SDB%" -s %SERIAL% push "%TMP%\joined\%~nx1" /tmp/rkit-stage.sh < nul >nul 2>&1
+call :sdb nul %T_PUSH% "push /tmp/rkit-stage.sh" -s %SERIAL% push "%TMP%\joined\%~nx1" /tmp/rkit-stage.sh
 if errorlevel 1 (
   echo   ^^! sdb push failed: %~2
   exit /b 1
 )
-"%SDB%" -s %SERIAL% shell "0;vd_appinstall a a;awk${IFS}-f${IFS}/tmp/rkit-run.awk" < nul > "%TMP%\rk_out.txt" 2>&1
+call :sdb "%TMP%\rk_out.txt" %T_STAGE% "stage %~2 (it may still be running on the TV)" -s %SERIAL% shell "0;vd_appinstall a a;awk${IFS}-f${IFS}/tmp/rkit-run.awk"
 type "%TMP%\rk_out.txt"
 findstr /b /c:"RKIT_RC=0" "%TMP%\rk_out.txt" >nul
 if not errorlevel 1 exit /b 0
@@ -304,6 +316,14 @@ exit /b 1
 echo   ^^! could not prepare stage %~2
 exit /b 1
 
+:sdb
+rem %1 = output file or nul, %2 = time limit in seconds, %3 = step name, the rest = sdb arguments
+rem errorlevel is the exit code of sdb, or 124 when the time limit ended it
+powershell -NoProfile -ExecutionPolicy Bypass -File "%KIT%\tools\sdb-limit.ps1" %* < nul > "%~1" 2>&1
+set "SDB_RC=!errorlevel!"
+if "!SDB_RC!"=="124" echo   ^^! timed out after %~2 s: %~3
+exit /b !SDB_RC!
+
 :note_fail
 rem %1 = name of a failed step, listed at the end
 >> "%TMP%\failed.txt" echo     - %~1
@@ -311,9 +331,10 @@ exit /b 0
 
 :start_relay
 rem Start tools\relay.ps1 and remember its process id, so that only this relay is stopped at the end
+rem -ParentId is this cmd.exe (the parent of the powershell below): the relay also stops when the window is closed
 set "KIT_RELAY=%KIT%\tools\relay.ps1"
 if exist "%TMP%\relay.pid" del /q "%TMP%\relay.pid"
-powershell -NoProfile -Command "$a = '-NoProfile -ExecutionPolicy Bypass -File ' + [char]34 + $env:KIT_RELAY + [char]34 + ' -ListenPort 26199 -TvIp ' + $env:TV_IP + ' -TvPort 26101 -SourceIp ' + $env:DEV_IP; $p = Start-Process powershell -ArgumentList $a -NoNewWindow -PassThru; [IO.File]::WriteAllText($env:TMP + '\relay.pid', [string]$p.Id)" < nul
+powershell -NoProfile -Command "$a = '-NoProfile -ExecutionPolicy Bypass -File ' + [char]34 + $env:KIT_RELAY + [char]34 + ' -ListenPort 26199 -TvIp ' + $env:TV_IP + ' -TvPort 26101 -SourceIp ' + $env:DEV_IP + ' -ParentId ' + [int](Get-CimInstance Win32_Process -Filter ('ProcessId=' + $PID)).ParentProcessId; $p = Start-Process powershell -ArgumentList $a -NoNewWindow -PassThru; [IO.File]::WriteAllText($env:TMP + '\relay.pid', [string]$p.Id)" < nul
 if exist "%TMP%\relay.pid" set /p RELAY_PID=<"%TMP%\relay.pid"
 ping -n 3 127.0.0.1 >nul
 exit /b 0
@@ -323,7 +344,7 @@ rem Stop the relay only when this script started it; a relay the user started st
 if not defined RELAY_PID exit /b 0
 powershell -NoProfile -Command "if (Get-Process -Id %RELAY_PID% -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }" < nul
 if errorlevel 1 exit /b 0
-"%SDB%" disconnect 127.0.0.1:26199 < nul >nul 2>&1
+call :sdb nul %T_SHORT% "sdb disconnect" disconnect 127.0.0.1:26199
 taskkill /PID %RELAY_PID% /F >nul 2>&1
 set "RELAY_PID="
 exit /b 0

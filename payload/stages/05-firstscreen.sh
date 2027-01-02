@@ -116,10 +116,11 @@ if mount -o remount,rw / 2>/dev/null; then
     exit 1
   fi
   # vdfs4 returns "Text file busy" when overwriting a file in place, so write a new file and
-  # rename it over the original (atomic swap); keep the original permissions and label.
-  cp "$DAO_SRC" "$DAO.kitnew" && same_file "$DAO_SRC" "$DAO.kitnew" && sync && mv "$DAO" "$DAO.kitorig" && mv "$DAO.kitnew" "$DAO"
-  cp "$DIST_SRC" "$DIST.kitnew" && same_file "$DIST_SRC" "$DIST.kitnew" && sync && mv "$DIST" "$DIST.kitorig" && mv "$DIST.kitnew" "$DIST"
-  chmod 777 "$DAO" "$DIST" 2>/dev/null; chown root:root "$DAO" "$DIST" 2>/dev/null
+  # rename it over the original (atomic swap). The new file starts as a copy of the original, which
+  # keeps the permissions; only its content is replaced.
+  cp -p "$DAO" "$DAO.kitnew" && cat "$DAO_SRC" > "$DAO.kitnew" && same_file "$DAO_SRC" "$DAO.kitnew" && sync && mv "$DAO" "$DAO.kitorig" && mv "$DAO.kitnew" "$DAO"
+  cp -p "$DIST" "$DIST.kitnew" && cat "$DIST_SRC" > "$DIST.kitnew" && same_file "$DIST_SRC" "$DIST.kitnew" && sync && mv "$DIST" "$DIST.kitorig" && mv "$DIST.kitnew" "$DIST"
+  chown root:root "$DAO" "$DIST" 2>/dev/null
   chsmack -a _ "$DAO" "$DIST" 2>/dev/null
   sync
   if same_file "$DAO_SRC" "$DAO" && same_file "$DIST_SRC" "$DIST"; then
